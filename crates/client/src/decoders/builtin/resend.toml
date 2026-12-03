@@ -1,0 +1,19 @@
+id = "resend"
+title = "Resend"
+badge_color = "#0f172a"
+
+[match]
+headers_present = ["svix-id", "svix-signature"]
+path_prefix = "/webhooks/resend"
+
+[extract]
+event_label_json_path = "$.type"
+id_json_path = "$.data.email_id"
+
+[[extract.summary_fields]]
+label = "From"
+json_path = "$.data.from"
+
+[[extract.summary_fields]]
+label = "Subject"
+json_path = "$.data.subject"

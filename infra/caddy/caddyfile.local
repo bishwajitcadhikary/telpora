@@ -1,0 +1,24 @@
+# Local development Caddy configuration for Telpora
+# Routes telpora.localhost -> laravel-rust Control Plane (:8000)
+# Routes *.telpora.localhost -> telpora-edge Tunnel Gateway (:8080)
+
+{
+	local_certs
+	auto_https disable_redirects
+}
+
+http://telpora.localhost, https://telpora.localhost {
+	reverse_proxy 127.0.0.1:8000 {
+		header_up X-Forwarded-Proto {scheme}
+		header_up X-Forwarded-Host {host}
+	}
+}
+
+http://*.telpora.localhost, https://*.telpora.localhost {
+	tls internal
+	reverse_proxy 127.0.0.1:8080 {
+		header_up X-Forwarded-Proto {scheme}
+		header_up X-Forwarded-Host {host}
+		flush_interval -1
+	}
+}

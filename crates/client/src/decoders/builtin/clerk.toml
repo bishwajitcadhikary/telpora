@@ -1,0 +1,18 @@
+id = "clerk"
+title = "Clerk"
+badge_color = "#6c47ff"
+
+[match]
+headers_present = ["svix-signature"]
+
+[extract]
+event_label_json_path = "$.type"
+id_json_path = "$.data.id"
+
+[[extract.summary_fields]]
+label = "Object"
+json_path = "$.object"
+
+[[extract.summary_fields]]
+label = "User"
+json_path = "$.data.username"

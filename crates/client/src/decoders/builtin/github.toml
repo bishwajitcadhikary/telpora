@@ -1,0 +1,19 @@
+id = "github"
+title = "GitHub"
+badge_color = "#24292f"
+
+[match]
+headers_present = ["x-github-event"]
+user_agent_prefix = "GitHub-Hookshot/"
+
+[extract]
+event_label_json_path = "$.action"
+id_json_path = "$.repository.id"
+
+[[extract.summary_fields]]
+label = "Repository"
+json_path = "$.repository.full_name"
+
+[[extract.summary_fields]]
+label = "Sender"
+json_path = "$.sender.login"

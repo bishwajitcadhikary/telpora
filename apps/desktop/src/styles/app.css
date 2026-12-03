@@ -1,0 +1,119 @@
+@import 'tailwindcss';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@source '../../../../packages/ui/src';
+@source '../../../../packages/shared/src';
+
+@theme {
+    --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Segoe UI', system-ui, sans-serif;
+    --font-mono: 'SF Mono', 'JetBrains Mono', 'Fira Code', ui-monospace, Menlo, Monaco, Consolas, monospace;
+
+    --color-background: var(--surface-canvas);
+    --color-foreground: var(--ink-primary);
+    --color-card: var(--surface-card);
+    --color-card-foreground: var(--ink-primary);
+    --color-popover: var(--surface-popover);
+    --color-popover-foreground: var(--ink-primary);
+    --color-muted: var(--surface-muted);
+    --color-muted-foreground: var(--ink-muted);
+    --color-sidebar: var(--surface-sidebar);
+    --color-border: var(--line-subtle);
+    --color-input: var(--line-strong);
+    --color-ring: var(--brand-signal);
+    --color-primary: var(--ink-primary);
+    --color-primary-foreground: var(--surface-card);
+    --color-secondary: var(--surface-muted);
+    --color-secondary-foreground: var(--ink-primary);
+    --color-accent: var(--brand-signal);
+    --color-accent-foreground: #052e16;
+    --color-destructive: #dc2626;
+    --color-destructive-foreground: #ffffff;
+    --color-success: #16a34a;
+    --color-warning: #d97706;
+
+    --radius-sm: 0.375rem;
+    --radius-md: 0.5rem;
+    --radius-lg: 0.75rem;
+}
+
+:root {
+    color-scheme: light;
+    --surface-canvas: #f8f9fb;
+    --surface-card: #ffffff;
+    --surface-popover: rgba(255, 255, 255, 0.94);
+    --surface-sidebar: rgba(244, 246, 249, 0.74);
+    --surface-muted: #eef1f5;
+    --ink-primary: #0f141c;
+    --ink-muted: #5b6472;
+    --line-subtle: rgba(15, 20, 28, 0.09);
+    --line-strong: rgba(15, 20, 28, 0.16);
+    --brand-signal: #10b981;
+}
+
+.dark {
+    color-scheme: dark;
+    --surface-canvas: #0c0f14;
+    --surface-card: #131820;
+    --surface-popover: rgba(19, 24, 32, 0.94);
+    --surface-sidebar: rgba(14, 18, 24, 0.72);
+    --surface-muted: #1b222d;
+    --ink-primary: #eef2f7;
+    --ink-muted: #8b95a5;
+    --line-subtle: rgba(255, 255, 255, 0.085);
+    --line-strong: rgba(255, 255, 255, 0.15);
+    --brand-signal: #34d399;
+}
+
+@layer base {
+    * {
+        border-color: var(--color-border);
+    }
+
+    html,
+    body,
+    #root {
+        height: 100%;
+        margin: 0;
+        padding: 0;
+    }
+
+    body {
+        font-family: var(--font-sans);
+        font-size: 13px;
+        line-height: 1.45;
+        font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+        user-select: none;
+    }
+
+    input,
+    textarea,
+    pre,
+    code,
+    .selectable {
+        user-select: text;
+    }
+}
+
+.tabular-nums {
+    font-variant-numeric: tabular-nums;
+}
+
+/* Native macOS / desktop subtle scrollbars */
+::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+}
+
+::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+    background: var(--line-strong);
+    border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background: var(--ink-muted);
+}

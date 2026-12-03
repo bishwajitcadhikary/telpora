@@ -1,0 +1,16 @@
+[package]
+name = "telpora-edged"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[[bin]]
+name = "telpora-edge"
+path = "src/main.rs"
+
+[dependencies]
+telpora-edge = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }

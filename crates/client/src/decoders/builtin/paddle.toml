@@ -1,0 +1,18 @@
+id = "paddle"
+title = "Paddle"
+badge_color = "#10b981"
+
+[match]
+headers_present = ["paddle-signature"]
+
+[extract]
+event_label_json_path = "$.event_type"
+id_json_path = "$.event_id"
+
+[[extract.summary_fields]]
+label = "Status"
+json_path = "$.data.status"
+
+[[extract.summary_fields]]
+label = "Customer"
+json_path = "$.data.customer_id"

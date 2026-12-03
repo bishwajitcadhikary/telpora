@@ -1,0 +1,38 @@
+{
+    "compilerOptions": {
+        "target": "ESNext",
+        "module": "ESNext",
+        "moduleResolution": "bundler",
+        "jsx": "react-jsx",
+        "strict": true,
+        "noEmit": true,
+        "isolatedModules": true,
+        "esModuleInterop": true,
+        "skipLibCheck": true,
+        "forceConsistentCasingInFileNames": true,
+        "types": ["vite/client", "node"],
+        "paths": {
+            "@/*": ["./resources/js/*"],
+            "@telpora/ui": ["../../packages/ui/src/index.ts"],
+            "@telpora/ui/*": ["../../packages/ui/src/*"],
+            "@telpora/shared": ["../../packages/shared/src/index.ts"],
+            "@telpora/shared/*": ["../../packages/shared/src/*"],
+            "react": ["./node_modules/@types/react/index.d.ts"],
+            "react/jsx-runtime": ["./node_modules/@types/react/jsx-runtime.d.ts"],
+            "react/*": ["./node_modules/@types/react/*"],
+            "@base-ui/react/*": ["./node_modules/@base-ui/react/*"],
+            "lucide-react": ["./node_modules/lucide-react/dist/lucide-react.d.ts"],
+            "clsx": ["./node_modules/clsx/clsx.d.ts"],
+            "tailwind-merge": ["./node_modules/tailwind-merge/dist/types.d.ts"],
+            "class-variance-authority": ["./node_modules/class-variance-authority/dist/index.d.ts"]
+        }
+    },
+    "include": [
+        "resources/js/**/*.ts",
+        "resources/js/**/*.tsx",
+        "../../packages/ui/src/**/*.ts",
+        "../../packages/ui/src/**/*.tsx",
+        "../../packages/shared/src/**/*.ts",
+        "vite.config.ts"
+    ]
+}

@@ -1,0 +1,329 @@
+export interface ManagedTunnelSnapshot {
+    id: string;
+    name: string;
+    kind: 'http' | 'tcp' | 'static' | 'stack' | string;
+    status: 'connecting' | 'connected' | 'reconnecting' | 'error' | 'stopped' | string;
+    region: string;
+    public_urls: string[];
+    local_target: string;
+    motd: string | null;
+    last_error: string | null;
+    started_at_ms: number;
+}
+
+export interface DiscoveredService {
+    id: string;
+    name: string;
+    source: 'herd' | 'docker' | 'vite' | 'port' | string;
+    protocol: 'http' | 'tcp' | string;
+    target: string;
+    suggested_subdomain: string | null;
+    detail: string;
+}
+
+export interface StartHttpTunnelRequest {
+    name?: string | null;
+    target: string;
+    subdomain?: string | null;
+    domain?: string | null;
+    region?: string | null;
+    routes?: [string, string][];
+    host_header?: string | null;
+    request_headers?: string[];
+    response_headers?: string[];
+    prevent_cors?: boolean;
+    replay_inbox?: boolean;
+    basic_auth?: string | null;
+    bearer_token?: string | null;
+    email_auth?: string[];
+    allow_ips?: string[];
+    deny_ips?: string[];
+    allow_presets?: string[];
+    verify_webhook?: string | null;
+    rate_limit?: number | null;
+    max_body?: string | null;
+}
+
+export interface StartTcpTunnelRequest {
+    name?: string | null;
+    target: string;
+    port?: number | null;
+    region?: string | null;
+    allow_ips?: string[];
+    deny_ips?: string[];
+}
+
+export interface StartStaticFolderRequest {
+    name?: string | null;
+    folder_path: string;
+    subdomain?: string | null;
+    domain?: string | null;
+    region?: string | null;
+    spa?: boolean;
+    dir_listing?: boolean;
+    basic_auth?: string | null;
+    email_auth?: string[];
+}
+
+export type {
+    DecodedWebhook,
+    SseEvent as SseEventRecord,
+    TrafficEntry,
+    TrafficKind,
+    WsFrame as WsFrameRecord,
+} from '@telpora/shared/inspector-types';
+
+export interface ReplayModifiedPayload {
+    parent_entry_id?: string | null;
+    tunnel_key?: string | null;
+    local_target?: string | null;
+    public_url?: string | null;
+    method: string;
+    path: string;
+    query?: string | null;
+    headers: [string, string][];
+    body?: string | null;
+}
+
+export interface ExportResult {
+    content_type: string;
+    body: string;
+}
+
+export type DiffChangeKind = 'unchanged' | 'added' | 'removed' | 'changed';
+
+export interface HeaderDiffRow {
+    name: string;
+    kind: DiffChangeKind;
+    left: string | null;
+    right: string | null;
+}
+
+export interface LineDiffRow {
+    kind: DiffChangeKind;
+    left_line: number | null;
+    right_line: number | null;
+    left_text: string | null;
+    right_text: string | null;
+}
+
+export interface EntryDiffResult {
+    left_id: string;
+    right_id: string;
+    left_summary: string;
+    right_summary: string;
+    status_changed: boolean;
+    left_status: number | null;
+    right_status: number | null;
+    request_headers: HeaderDiffRow[];
+    response_headers: HeaderDiffRow[];
+    request_body: LineDiffRow[];
+    response_body: LineDiffRow[];
+}
+
+export interface BreakpointRule {
+    id: string;
+    name: string;
+    enabled: boolean;
+    method: string | null;
+    path_pattern: string;
+    tunnel_key: string | null;
+}
+
+export interface PausedRequest {
+    id: string;
+    rule_id: string;
+    rule_name: string;
+    tunnel_key: string;
+    public_url: string;
+    method: string;
+    path: string;
+    query: string | null;
+    headers: [string, string][];
+    body: string;
+    paused_at_ms: number;
+}
+
+export type BreakpointResolution =
+    | {
+          action: 'forward';
+          method: string;
+          path: string;
+          query: string | null;
+          headers: [string, string][];
+          body: string;
+      }
+    | {
+          action: 'mock_response';
+          status: number;
+          headers: [string, string][];
+          body: string;
+      }
+    | {
+          action: 'abort';
+          status: number;
+          message: string;
+      };
+
+export interface MockRule {
+    id: string;
+    name: string;
+    enabled: boolean;
+    method: string | null;
+    path_pattern: string;
+    tunnel_key: string | null;
+    status: number;
+    headers: [string, string][];
+    body: string;
+    delay_ms: number;
+}
+
+export interface ProjectPathRoute {
+    prefix: string;
+    target: string;
+}
+
+export interface ProjectTunnelHeaders {
+    request_set: Record<string, string>;
+    response_set: Record<string, string>;
+}
+
+export interface ProjectTunnelPolicy {
+    allow_cidrs: string[];
+    deny_cidrs: string[];
+    allow_presets: string[];
+    basic_auth: string | null;
+    bearer_token: string | null;
+    email_auth: string[];
+    verify_webhook: string | null;
+    rate_limit_rpm: number | null;
+    max_payload_bytes: number | null;
+}
+
+export interface ProjectTunnelConfig {
+    kind: string;
+    target: string;
+    subdomain: string | null;
+    domain: string | null;
+    port: number | null;
+    host_header: string | null;
+    prevent_cors: boolean;
+    spa: boolean;
+    dir_listing: boolean;
+    replay_inbox: boolean;
+    vite: boolean;
+    routes: ProjectPathRoute[];
+    headers: ProjectTunnelHeaders;
+    policy: ProjectTunnelPolicy;
+}
+
+export interface ProjectConfig {
+    version: number;
+    region: string;
+    inspector_port: number | null;
+    tunnels: Record<string, ProjectTunnelConfig>;
+}
+
+export interface LoadedStack {
+    path: string;
+    config: ProjectConfig;
+    raw_toml: string;
+}
+
+export interface DesktopPreferences {
+    auto_install_cli: boolean;
+    launch_at_login: boolean;
+    close_to_tray: boolean;
+    notify_on_5xx: boolean;
+    notify_on_disconnect: boolean;
+    notify_on_inbox_replay: boolean;
+    theme: 'system' | 'light' | 'dark';
+    recent_stack_paths: string[];
+}
+
+export interface DesktopSettingsResponse {
+    control_url: string;
+    default_region: string;
+    default_domain: string;
+    inspector_port: number;
+    max_logged_requests: number;
+    has_auth_token: boolean;
+    auth_token_masked: string;
+    desktop: DesktopPreferences;
+    app_version: string;
+}
+
+export type CliInstallStatus =
+    | { state: 'installed'; link_path: string; target_path: string; in_path: boolean }
+    | { state: 'outdated'; link_path: string; bundled_path: string }
+    | { state: 'standalone_detected'; existing_path: string }
+    | { state: 'not_installed'; bundled_path: string }
+    | { state: 'bundled_missing' };
+
+export interface DecoderSummary {
+    id: string;
+    title: string;
+    badge_color: string;
+    source: string;
+    is_builtin: boolean;
+    raw_toml: string;
+}
+
+export interface RegionInfo {
+    id: string;
+    label: string;
+    edge_url: string;
+    ping_url: string;
+    healthy_nodes: number;
+    active_tunnels: number;
+}
+
+export interface ProbedRegion {
+    info: RegionInfo;
+    rtt_ms: number | null;
+}
+
+export interface ProbedRegionsPayload {
+    default_region: string;
+    selected_region: string;
+    regions: ProbedRegion[];
+}
+
+export interface DeviceCodeSession {
+    device_code: string;
+    user_code: string;
+    verification_uri: string;
+    verification_uri_complete: string;
+    expires_in: number;
+    interval: number;
+}
+
+export type DeviceFlowPollState =
+    | { status: 'pending' }
+    | { status: 'approved'; access_token: string }
+    | { status: 'denied' }
+    | { status: 'expired' }
+    | { status: 'error'; message: string };
+
+export interface UpdateCheckResult {
+    current_version: string;
+    latest: {
+        version: string;
+        latest_version: string;
+        min_client_version: string | null;
+        block_below_min_version: boolean;
+        release_url: string;
+    } | null;
+    update_available: boolean;
+}
+
+export type WorkbenchViewId =
+    | 'tunnels'
+    | 'inspector'
+    | 'intercept'
+    | 'inbox'
+    | 'stacks'
+    | 'resources'
+    | 'alerts'
+    | 'regions'
+    | 'settings';

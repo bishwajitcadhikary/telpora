@@ -1,0 +1,18 @@
+id = "linear"
+title = "Linear"
+badge_color = "#5e6ad2"
+
+[match]
+headers_present = ["linear-signature"]
+
+[extract]
+event_label_json_path = "$.type"
+id_json_path = "$.data.id"
+
+[[extract.summary_fields]]
+label = "Action"
+json_path = "$.action"
+
+[[extract.summary_fields]]
+label = "Title"
+json_path = "$.data.title"

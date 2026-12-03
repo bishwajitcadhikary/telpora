@@ -1,0 +1,18 @@
+id = "twilio"
+title = "Twilio"
+badge_color = "#f22f46"
+
+[match]
+headers_present = ["x-twilio-signature"]
+
+[extract]
+event_label_json_path = "$.MessageStatus"
+id_json_path = "$.MessageSid"
+
+[[extract.summary_fields]]
+label = "From"
+json_path = "$.From"
+
+[[extract.summary_fields]]
+label = "To"
+json_path = "$.To"

@@ -1,0 +1,11 @@
+{
+    "name": "@telpora/shared",
+    "private": true,
+    "version": "0.1.0",
+    "type": "module",
+    "exports": {
+        ".": "./src/index.ts",
+        "./inspector-types": "./src/inspector-types.ts",
+        "./format": "./src/format.ts"
+    }
+}

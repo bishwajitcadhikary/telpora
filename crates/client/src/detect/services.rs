@@ -1,0 +1,219 @@
+use std::collections::HashSet;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::process::Command;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use tokio::net::TcpStream;
+
+use crate::detect::{docker, herd};
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DiscoveredService {
+    pub id: String,
+    pub name: String,
+    pub source: String,   // "herd", "docker", "vite", "port"
+    pub protocol: String, // "http" or "tcp"
+    pub target: String,   // e.g. "http://127.0.0.1:3000" or "127.0.0.1:5432"
+    pub suggested_subdomain: Option<String>,
+    pub detail: String,
+}
+
+const COMMON_DEV_PORTS: &[(u16, &str, &str)] = &[
+    (3000, "http", "Node / Next.js / Rails (:3000)"),
+    (3001, "http", "Dev Server (:3001)"),
+    (4000, "http", "Phoenix / GraphQL (:4000)"),
+    (4321, "http", "Astro (:4321)"),
+    (5000, "http", "Flask / API (:5000)"),
+    (5173, "http", "Vite Dev Server (:5173)"),
+    (5174, "http", "Vite Dev Server (:5174)"),
+    (8000, "http", "Laravel / Python (:8000)"),
+    (8080, "http", "HTTP Service (:8080)"),
+    (8787, "http", "Cloudflare Worker (:8787)"),
+    (5432, "tcp", "PostgreSQL (:5432)"),
+    (3306, "tcp", "MySQL (:3306)"),
+    (6379, "tcp", "Redis (:6379)"),
+];
+
+pub async fn discover_local_services(extra_dirs: &[PathBuf]) -> Vec<DiscoveredService> {
+    let mut found = Vec::new();
+    let mut seen_targets = HashSet::new();
+
+    // 1. Scan Laravel Herd / Valet parked & linked sites + extra_dirs.
+    for site in scan_herd_and_valet_sites(extra_dirs) {
+        if seen_targets.insert(site.target.clone()) {
+            found.push(site);
+        }
+    }
+
+    // 2. Scan running Docker containers (`docker ps`) without blocking.
+    for svc in scan_running_docker_containers() {
+        if seen_targets.insert(svc.target.clone()) {
+            found.push(svc);
+        }
+    }
+
+    // 3. Scan extra directories for docker-compose.yml ports.
+    for dir in extra_dirs {
+        for p in docker::detect_docker_compose_ports(dir) {
+            let target = format!("http://127.0.0.1:{}", p.host_port);
+            if seen_targets.insert(target.clone()) {
+                found.push(DiscoveredService {
+                    id: format!("compose-{}-{}", p.service, p.host_port),
+                    name: p.service.clone(),
+                    source: "docker".into(),
+                    protocol: "http".into(),
+                    target,
+                    suggested_subdomain: Some(sanitize_subdomain(&p.service)),
+                    detail: format!("Docker Compose ({}:{})", p.service, p.host_port),
+                });
+            }
+        }
+    }
+
+    // 4. Concurrently probe common localhost dev ports (fast 80ms timeout).
+    let mut handles = Vec::new();
+    for &(port, proto, label) in COMMON_DEV_PORTS {
+        handles.push(tokio::spawn(async move {
+            let addr: SocketAddr = ([127, 0, 0, 1], port).into();
+            let open = tokio::time::timeout(Duration::from_millis(80), TcpStream::connect(addr))
+                .await
+                .is_ok_and(|r| r.is_ok());
+            (open, port, proto, label)
+        }));
+    }
+
+    for handle in handles {
+        if let Ok((true, port, proto, label)) = handle.await {
+            let target = if proto == "http" {
+                format!("http://127.0.0.1:{port}")
+            } else {
+                format!("127.0.0.1:{port}")
+            };
+            if seen_targets.insert(target.clone()) {
+                let source = if port == 5173 || port == 5174 { "vite" } else { "port" };
+                found.push(DiscoveredService {
+                    id: format!("port-{port}"),
+                    name: format!("localhost:{port}"),
+                    source: source.into(),
+                    protocol: proto.into(),
+                    target,
+                    suggested_subdomain: Some(format!("dev-{port}")),
+                    detail: label.into(),
+                });
+            }
+        }
+    }
+
+    found
+}
+
+fn scan_herd_and_valet_sites(extra_dirs: &[PathBuf]) -> Vec<DiscoveredService> {
+    let mut results = Vec::new();
+    let mut seen_hosts = HashSet::new();
+
+    for dir in extra_dirs {
+        if let Some(site) = herd::detect_herd_or_valet(dir)
+            && seen_hosts.insert(site.host.clone())
+        {
+            results.push(DiscoveredService {
+                id: format!("herd-{}", site.host),
+                name: site.host.clone(),
+                source: "herd".into(),
+                protocol: "http".into(),
+                target: site.target_url.clone(),
+                suggested_subdomain: Some(sanitize_subdomain(site.host.split('.').next().unwrap_or(&site.host))),
+                detail: format!("Herd / Valet{}", if site.has_tls_cert { " (HTTPS)" } else { "" }),
+            });
+        }
+    }
+
+    if let Some(home) = dirs::home_dir() {
+        let candidates = [
+            home.join("Library/Application Support/Herd/config/valet/Sites"),
+            home.join(".config/valet/Sites"),
+        ];
+        for sites_dir in candidates {
+            let Ok(entries) = std::fs::read_dir(&sites_dir) else {
+                continue;
+            };
+            for entry in entries.flatten().take(24) {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if name.starts_with('.') {
+                    continue;
+                }
+                let host = format!("{name}.test");
+                if seen_hosts.insert(host.clone()) {
+                    results.push(DiscoveredService {
+                        id: format!("herd-{host}"),
+                        name: host.clone(),
+                        source: "herd".into(),
+                        protocol: "http".into(),
+                        target: format!("http://{host}"),
+                        suggested_subdomain: Some(sanitize_subdomain(&name)),
+                        detail: "Herd / Valet linked site".into(),
+                    });
+                }
+            }
+        }
+    }
+
+    results
+}
+
+fn scan_running_docker_containers() -> Vec<DiscoveredService> {
+    let Ok(output) = Command::new("docker")
+        .args(["ps", "--format", "{{.Names}}|{{.Ports}}"])
+        .output()
+    else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut services = Vec::new();
+    for line in stdout.lines() {
+        let Some((name, ports)) = line.split_once('|') else {
+            continue;
+        };
+        for segment in ports.split(',') {
+            if let Some((left, right)) = segment.trim().split_once("->")
+                && let Some(host_port_str) = left.rsplit(':').next()
+                && let Ok(port) = host_port_str.parse::<u16>()
+            {
+                let is_tcp_db = matches!(port, 5432 | 3306 | 6379 | 27017)
+                    || right.contains("5432")
+                    || right.contains("3306")
+                    || right.contains("6379");
+                let protocol = if is_tcp_db { "tcp" } else { "http" };
+                let target = if protocol == "http" {
+                    format!("http://127.0.0.1:{port}")
+                } else {
+                    format!("127.0.0.1:{port}")
+                };
+                services.push(DiscoveredService {
+                    id: format!("docker-{name}-{port}"),
+                    name: name.trim().to_owned(),
+                    source: "docker".into(),
+                    protocol: protocol.into(),
+                    target,
+                    suggested_subdomain: Some(sanitize_subdomain(name.trim())),
+                    detail: format!("Docker container (:{port})"),
+                });
+            }
+        }
+    }
+    services
+}
+
+fn sanitize_subdomain(raw: &str) -> String {
+    let cleaned: String = raw
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' })
+        .collect();
+    cleaned.trim_matches('-').to_owned()
+}

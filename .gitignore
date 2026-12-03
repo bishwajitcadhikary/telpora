@@ -1,0 +1,21 @@
+# Rust
+/target
+
+# OS & IDE
+.DS_Store
+.idea/
+
+# Runtime logs & local storage
+apps/console/storage/logs/*.log
+
+# Node & Frontend
+node_modules/
+.vite/
+apps/inspector/dist/
+apps/desktop/dist/
+apps/desktop/src-tauri/binaries/
+apps/desktop/src-tauri/gen/
+
+# Local environment
+.env
+.cargo/config.local.toml

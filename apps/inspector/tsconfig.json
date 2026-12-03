@@ -1,0 +1,21 @@
+{
+    "compilerOptions": {
+        "target": "ES2022",
+        "module": "ESNext",
+        "moduleResolution": "bundler",
+        "jsx": "react-jsx",
+        "jsxImportSource": "preact",
+        "strict": true,
+        "noUnusedLocals": true,
+        "noUnusedParameters": true,
+        "skipLibCheck": true,
+        "lib": ["ES2022", "DOM", "DOM.Iterable"],
+        "types": ["vite/client"],
+        "noEmit": true,
+        "paths": {
+            "@telpora/shared": ["../../packages/shared/src/index.ts"],
+            "@telpora/shared/*": ["../../packages/shared/src/*"]
+        }
+    },
+    "include": ["src", "../../packages/shared/src"]
+}

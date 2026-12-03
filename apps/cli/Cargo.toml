@@ -1,0 +1,18 @@
+[package]
+name = "telpora-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[[bin]]
+name = "telpora"
+path = "src/main.rs"
+
+[dependencies]
+axum = { workspace = true }
+clap = { workspace = true }
+mime_guess = "2"
+rust-embed = "8"
+telpora-client = { workspace = true }
+tokio = { workspace = true }

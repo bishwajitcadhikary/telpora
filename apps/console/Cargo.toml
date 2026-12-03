@@ -1,0 +1,38 @@
+[package]
+name = "telpora-console"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+# Keep `app` as the library name when renaming the package.
+[lib]
+name = "app"
+
+[[bin]]
+name = "telpora-console"
+path = "src/main.rs"
+
+[dependencies]
+async-trait = { workspace = true }
+base64 = "0.22"
+hex = { workspace = true }
+hickory-resolver = { workspace = true }
+laravel-rust = { version = "0.1", features = ["database-postgres", "redis", "sqs"] }
+mimalloc = "0.1"
+rand = { workspace = true }
+redis = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+subtle = { workspace = true }
+telpora-edge = { workspace = true }
+telpora-protocol = { workspace = true }
+thiserror = { workspace = true }
+tokio = { version = "1", features = ["fs", "io-util", "macros"] }
+totp-rs = { version = "5", features = ["gen_secret", "otpauth"] }
+tracing = { workspace = true }
+url = "2"
+uuid = { workspace = true }
+webauthn-rs = { version = "0.5", features = ["danger-allow-state-serialisation"] }

@@ -1,0 +1,50 @@
+@import 'tailwindcss';
+
+@theme {
+    --font-sans: 'Manrope', ui-sans-serif, system-ui, -apple-system, sans-serif;
+    --font-mono: 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+    --color-background: var(--surface-canvas);
+    --color-foreground: var(--ink-primary);
+    --color-card: var(--surface-card);
+    --color-muted: var(--surface-muted);
+    --color-muted-foreground: var(--ink-muted);
+    --color-border: var(--line-subtle);
+    --color-input: var(--line-strong);
+    --color-accent: var(--brand-signal);
+    --color-destructive: #ef4444;
+    --color-success: #34d399;
+    --color-warning: #f59e0b;
+}
+
+:root {
+    --surface-canvas: #0b0d10;
+    --surface-card: #12151b;
+    --surface-muted: #1a1f28;
+    --ink-primary: #f2f4f8;
+    --ink-muted: #8f98a8;
+    --line-subtle: #232934;
+    --line-strong: #323b4a;
+    --brand-signal: #34d399;
+    color-scheme: dark;
+}
+
+@layer base {
+    * {
+        border-color: var(--color-border);
+    }
+
+    html,
+    body,
+    #app {
+        height: 100%;
+    }
+
+    body {
+        background: var(--color-background);
+        color: var(--color-foreground);
+        font-family: var(--font-sans);
+        font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+        -webkit-font-smoothing: antialiased;
+    }
+}

@@ -1,0 +1,40 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "useDefineForClassFields": true,
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "skipLibCheck": true,
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "noEmit": true,
+    "jsx": "react-jsx",
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true,
+    "paths": {
+      "@/*": ["./src/*"],
+      "@telpora/ui": ["../../packages/ui/src/index.ts"],
+      "@telpora/ui/*": ["../../packages/ui/src/*"],
+      "@telpora/shared": ["../../packages/shared/src/index.ts"],
+      "@telpora/shared/*": ["../../packages/shared/src/*"],
+      "react": ["./node_modules/@types/react/index.d.ts"],
+      "react/jsx-runtime": ["./node_modules/@types/react/jsx-runtime.d.ts"],
+      "react/*": ["./node_modules/@types/react/*"],
+      "@base-ui/react/*": ["./node_modules/@base-ui/react/*"],
+      "lucide-react": ["./node_modules/lucide-react/dist/lucide-react.d.ts"],
+      "clsx": ["./node_modules/clsx/clsx.d.ts"],
+      "tailwind-merge": ["./node_modules/tailwind-merge/dist/types.d.ts"],
+      "class-variance-authority": ["./node_modules/class-variance-authority/dist/index.d.ts"]
+    }
+  },
+  "include": [
+    "src",
+    "../../packages/ui/src",
+    "../../packages/shared/src",
+    "vite.config.ts"
+  ]
+}

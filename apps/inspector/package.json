@@ -1,0 +1,20 @@
+{
+    "name": "@telpora/inspector",
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "dev": "vite",
+        "build": "vite build",
+        "types:check": "tsc --noEmit"
+    },
+    "dependencies": {
+        "preact": "^10.27.0"
+    },
+    "devDependencies": {
+        "@preact/preset-vite": "^2.10.2",
+        "@tailwindcss/vite": "^4.3.3",
+        "tailwindcss": "^4.3.3",
+        "typescript": "^5.9.3",
+        "vite": "^7.1.0"
+    }
+}

@@ -1,0 +1,23 @@
+id = "stripe"
+title = "Stripe"
+badge_color = "#635bff"
+
+[match]
+headers_present = ["stripe-signature"]
+user_agent_prefix = "Stripe/"
+
+[extract]
+event_label_json_path = "$.type"
+id_json_path = "$.id"
+
+[[extract.summary_fields]]
+label = "Object"
+json_path = "$.data.object.object"
+
+[[extract.summary_fields]]
+label = "Amount"
+json_path = "$.data.object.amount"
+
+[[extract.summary_fields]]
+label = "Currency"
+json_path = "$.data.object.currency"

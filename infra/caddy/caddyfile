@@ -1,0 +1,51 @@
+# Production Caddy configuration for Telpora (Split-Domain + On-Demand TLS)
+#
+# Environment variables:
+#   TELPORA_APP_HOST        Control Plane domain (e.g. telpora.io)
+#   TELPORA_TUNNEL_DOMAIN   Tunnel root domain (e.g. telpora.dev)
+#   TELPORA_ACME_EMAIL      Let's Encrypt / ZeroSSL contact email
+#   TELPORA_CONTROL_UPSTREAM Default: 127.0.0.1:8000
+#   TELPORA_EDGE_UPSTREAM    Default: 127.0.0.1:8080
+
+{
+	email {$TELPORA_ACME_EMAIL:ops@telpora.io}
+	on_demand_tls {
+		ask http://{$TELPORA_CONTROL_UPSTREAM:127.0.0.1:8000}/internal/can-issue-certificate
+	}
+}
+
+# 1. Control Plane (Landing Page, User Portal, API, Super-Admin)
+{$TELPORA_APP_HOST:telpora.io} {
+	# Never expose /internal/* publicly through Caddy.
+	@internal path /internal/*
+	respond @internal 404
+
+	reverse_proxy {$TELPORA_CONTROL_UPSTREAM:127.0.0.1:8000} {
+		header_up X-Forwarded-Proto {scheme}
+		header_up X-Forwarded-Host {host}
+	}
+}
+
+# 2. Wildcard Default Tunnel Domain (*.telpora.dev)
+*.{$TELPORA_TUNNEL_DOMAIN:telpora.dev} {
+	tls {
+		on_demand
+	}
+	reverse_proxy {$TELPORA_EDGE_UPSTREAM:127.0.0.1:8080} {
+		header_up X-Forwarded-Proto {scheme}
+		header_up X-Forwarded-Host {host}
+		flush_interval -1
+	}
+}
+
+# 3. Verified Custom Domains & Subdomains (On-Demand TLS)
+https:// {
+	tls {
+		on_demand
+	}
+	reverse_proxy {$TELPORA_EDGE_UPSTREAM:127.0.0.1:8080} {
+		header_up X-Forwarded-Proto {scheme}
+		header_up X-Forwarded-Host {host}
+		flush_interval -1
+	}
+}

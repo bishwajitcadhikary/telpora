@@ -1,0 +1,543 @@
+use std::collections::VecDeque;
+use std::sync::{Arc, RwLock};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+use tokio::sync::broadcast;
+
+use crate::decoders::{DecodedWebhook, DecoderRegistry};
+use crate::inspector::breakpoints::{BreakpointRegistry, PausedRequest};
+use crate::inspector::mocks::MockRuleRegistry;
+
+const MAX_FRAMES_PER_ENTRY: usize = 500;
+const MAX_SSE_EVENTS_PER_ENTRY: usize = 500;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SkipBodyLogConfig {
+    pub extensions: Vec<String>,
+    pub max_size_bytes: usize,
+    pub content_types: Vec<String>,
+    pub statuses: Vec<u16>,
+}
+
+impl Default for SkipBodyLogConfig {
+    fn default() -> Self {
+        Self {
+            extensions: vec![
+                ".js.map".into(),
+                ".css.map".into(),
+                ".woff2".into(),
+                ".png".into(),
+                ".jpg".into(),
+            ],
+            max_size_bytes: 2 * 1024 * 1024,
+            content_types: vec!["image/".into(), "video/".into(), "audio/".into(), "font/".into()],
+            statuses: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TrafficKind {
+    Http,
+    Ws,
+    Sse,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WsFrameRecord {
+    pub direction: String,
+    pub opcode: String,
+    pub preview: String,
+    pub size_bytes: usize,
+    pub timestamp_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SseEventRecord {
+    pub id: Option<String>,
+    pub event: Option<String>,
+    pub data: String,
+    pub timestamp_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TrafficEntry {
+    pub id: String,
+    pub parent_entry_id: Option<String>,
+    pub tunnel_key: String,
+    pub public_url: String,
+    pub local_target: String,
+    pub kind: TrafficKind,
+    pub method: String,
+    pub path: String,
+    pub query: Option<String>,
+    pub status: Option<u16>,
+    pub duration_ms: Option<u64>,
+    pub started_at_ms: u64,
+    pub request_headers: Vec<(String, String)>,
+    pub request_body: Option<String>,
+    pub request_body_skipped: Option<String>,
+    pub response_headers: Vec<(String, String)>,
+    pub response_body: Option<String>,
+    pub response_body_skipped: Option<String>,
+    pub webhook: Option<DecodedWebhook>,
+    pub ws_frames: Vec<WsFrameRecord>,
+    pub sse_events: Vec<SseEventRecord>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ActiveTunnelStatus {
+    pub tunnel_key: String,
+    pub kind: String,
+    pub public_url: String,
+    pub local_target: String,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum InspectorEvent {
+    EntryCreated { entry: Box<TrafficEntry> },
+    EntryUpdated { entry: Box<TrafficEntry> },
+    WsFrameAdded { entry_id: String, frame: WsFrameRecord },
+    SseEventAdded { entry_id: String, event: SseEventRecord },
+    EntriesCleared,
+    TunnelsUpdated { tunnels: Vec<ActiveTunnelStatus> },
+    BreakpointHit { paused: Box<PausedRequest> },
+    BreakpointResolved { pause_id: String },
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct EntryFilter {
+    pub q: Option<String>,
+    pub method: Option<String>,
+    pub status: Option<String>,
+    pub kind: Option<String>,
+    pub tunnel: Option<String>,
+}
+
+pub struct InspectorStore {
+    max_entries: usize,
+    skip_body: SkipBodyLogConfig,
+    decoders: RwLock<DecoderRegistry>,
+    entries: RwLock<VecDeque<TrafficEntry>>,
+    tunnels: RwLock<Vec<ActiveTunnelStatus>>,
+    events_tx: broadcast::Sender<InspectorEvent>,
+    pub breakpoints: Arc<BreakpointRegistry>,
+    pub mocks: Arc<MockRuleRegistry>,
+}
+
+impl InspectorStore {
+    pub fn new(max_entries: usize, skip_body: SkipBodyLogConfig, decoders: DecoderRegistry) -> Arc<Self> {
+        let (events_tx, _) = broadcast::channel(512);
+        Arc::new(Self {
+            max_entries: max_entries.max(10),
+            skip_body,
+            decoders: RwLock::new(decoders),
+            entries: RwLock::new(VecDeque::with_capacity(max_entries.min(512))),
+            tunnels: RwLock::new(Vec::new()),
+            events_tx,
+            breakpoints: BreakpointRegistry::new(),
+            mocks: MockRuleRegistry::new(),
+        })
+    }
+
+    pub fn emit_breakpoint_hit(&self, paused: PausedRequest) {
+        let _ = self.events_tx.send(InspectorEvent::BreakpointHit {
+            paused: Box::new(paused),
+        });
+    }
+
+    pub fn emit_breakpoint_resolved(&self, pause_id: String) {
+        let _ = self.events_tx.send(InspectorEvent::BreakpointResolved { pause_id });
+    }
+
+    pub fn reload_decoders(&self, decoders: DecoderRegistry) {
+        if let Ok(mut guard) = self.decoders.write() {
+            *guard = decoders;
+        }
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<InspectorEvent> {
+        self.events_tx.subscribe()
+    }
+
+    pub fn max_body_bytes(&self) -> usize {
+        self.skip_body.max_size_bytes
+    }
+
+    pub fn set_tunnels(&self, tunnels: Vec<ActiveTunnelStatus>) {
+        if let Ok(mut guard) = self.tunnels.write() {
+            *guard = tunnels.clone();
+        }
+        let _ = self.events_tx.send(InspectorEvent::TunnelsUpdated { tunnels });
+    }
+
+    pub fn tunnels(&self) -> Vec<ActiveTunnelStatus> {
+        self.tunnels.read().map(|g| g.clone()).unwrap_or_default()
+    }
+
+    pub fn decode_webhook(
+        &self,
+        path: &str,
+        headers: &[(String, String)],
+        body: Option<&str>,
+    ) -> Option<DecodedWebhook> {
+        self.decoders
+            .read()
+            .ok()
+            .and_then(|reg| reg.decode(path, headers, body))
+    }
+
+    pub fn sanitize_body(
+        &self,
+        path: &str,
+        status: Option<u16>,
+        headers: &[(String, String)],
+        raw: &[u8],
+    ) -> (Option<String>, Option<String>) {
+        if raw.is_empty() {
+            return (None, None);
+        }
+
+        if let Some(code) = status
+            && self.skip_body.statuses.contains(&code)
+        {
+            return (None, Some(format!("Skipped by status rule ({code})")));
+        }
+
+        let lower_path = path.to_ascii_lowercase();
+        if self
+            .skip_body
+            .extensions
+            .iter()
+            .any(|ext| lower_path.ends_with(&ext.to_ascii_lowercase()))
+        {
+            return (None, Some("Skipped by file extension rule".to_owned()));
+        }
+
+        if let Some((_, ct)) = headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("content-type")) {
+            let lower_ct = ct.to_ascii_lowercase();
+            if self
+                .skip_body
+                .content_types
+                .iter()
+                .any(|prefix| lower_ct.starts_with(&prefix.to_ascii_lowercase()))
+            {
+                return (None, Some(format!("Binary/media content-type ({ct})")));
+            }
+        }
+
+        if raw.len() > self.skip_body.max_size_bytes {
+            return (
+                None,
+                Some(format!(
+                    "Body exceeds {} byte limit ({} bytes)",
+                    self.skip_body.max_size_bytes,
+                    raw.len()
+                )),
+            );
+        }
+
+        match std::str::from_utf8(raw) {
+            Ok(text) => (Some(text.to_owned()), None),
+            Err(_) => (None, Some(format!("Binary payload ({} bytes)", raw.len()))),
+        }
+    }
+
+    pub fn record_entry(&self, entry: TrafficEntry) {
+        if let Ok(mut guard) = self.entries.write() {
+            guard.push_front(entry.clone());
+            while guard.len() > self.max_entries {
+                guard.pop_back();
+            }
+        }
+        let _ = self
+            .events_tx
+            .send(InspectorEvent::EntryCreated { entry: Box::new(entry) });
+    }
+
+    pub fn update_entry<F>(&self, id: &str, mutator: F)
+    where
+        F: FnOnce(&mut TrafficEntry),
+    {
+        let updated = if let Ok(mut guard) = self.entries.write() {
+            if let Some(entry) = guard.iter_mut().find(|e| e.id == id) {
+                mutator(entry);
+                Some(entry.clone())
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        if let Some(entry) = updated {
+            let _ = self
+                .events_tx
+                .send(InspectorEvent::EntryUpdated { entry: Box::new(entry) });
+        }
+    }
+
+    pub fn push_ws_frame(&self, entry_id: &str, frame: WsFrameRecord) {
+        let added = if let Ok(mut guard) = self.entries.write() {
+            if let Some(entry) = guard.iter_mut().find(|e| e.id == entry_id) {
+                if entry.ws_frames.len() < MAX_FRAMES_PER_ENTRY {
+                    entry.ws_frames.push(frame.clone());
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+
+        if added {
+            let _ = self.events_tx.send(InspectorEvent::WsFrameAdded {
+                entry_id: entry_id.to_owned(),
+                frame,
+            });
+        }
+    }
+
+    pub fn push_sse_event(&self, entry_id: &str, event: SseEventRecord) {
+        let added = if let Ok(mut guard) = self.entries.write() {
+            if let Some(entry) = guard.iter_mut().find(|e| e.id == entry_id) {
+                entry.kind = TrafficKind::Sse;
+                if entry.sse_events.len() < MAX_SSE_EVENTS_PER_ENTRY {
+                    entry.sse_events.push(event.clone());
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+
+        if added {
+            let _ = self.events_tx.send(InspectorEvent::SseEventAdded {
+                entry_id: entry_id.to_owned(),
+                event,
+            });
+        }
+    }
+
+    pub fn list_entries(&self, filter: &EntryFilter) -> Vec<TrafficEntry> {
+        let Ok(guard) = self.entries.read() else {
+            return Vec::new();
+        };
+
+        guard
+            .iter()
+            .filter(|entry| {
+                if let Some(ref method) = filter.method
+                    && !method.is_empty()
+                    && !entry.method.eq_ignore_ascii_case(method)
+                {
+                    return false;
+                }
+                if let Some(ref tunnel) = filter.tunnel
+                    && !tunnel.is_empty()
+                    && entry.tunnel_key != *tunnel
+                {
+                    return false;
+                }
+                if let Some(ref kind) = filter.kind
+                    && !kind.is_empty()
+                {
+                    let entry_kind = match entry.kind {
+                        TrafficKind::Http => "http",
+                        TrafficKind::Ws => "ws",
+                        TrafficKind::Sse => "sse",
+                    };
+                    if !entry_kind.eq_ignore_ascii_case(kind) {
+                        return false;
+                    }
+                }
+                if let Some(ref status_filter) = filter.status
+                    && !status_filter.is_empty()
+                {
+                    let Some(code) = entry.status else {
+                        return false;
+                    };
+                    let matches = match status_filter.to_ascii_lowercase().as_str() {
+                        "2xx" => (200..300).contains(&code),
+                        "3xx" => (300..400).contains(&code),
+                        "4xx" => (400..500).contains(&code),
+                        "5xx" => (500..600).contains(&code),
+                        exact => exact.parse::<u16>().ok() == Some(code),
+                    };
+                    if !matches {
+                        return false;
+                    }
+                }
+                if let Some(ref q) = filter.q
+                    && !q.trim().is_empty()
+                {
+                    let needle = q.trim().to_ascii_lowercase();
+                    let in_path = entry.path.to_ascii_lowercase().contains(&needle);
+                    let in_query = entry
+                        .query
+                        .as_deref()
+                        .is_some_and(|s| s.to_ascii_lowercase().contains(&needle));
+                    let in_body = entry
+                        .request_body
+                        .as_deref()
+                        .is_some_and(|s| s.to_ascii_lowercase().contains(&needle))
+                        || entry
+                            .response_body
+                            .as_deref()
+                            .is_some_and(|s| s.to_ascii_lowercase().contains(&needle));
+                    let in_webhook = entry.webhook.as_ref().is_some_and(|w| {
+                        w.provider_id.to_ascii_lowercase().contains(&needle)
+                            || w.title.to_ascii_lowercase().contains(&needle)
+                            || w.event_label
+                                .as_deref()
+                                .is_some_and(|l| l.to_ascii_lowercase().contains(&needle))
+                            || w.event_id
+                                .as_deref()
+                                .is_some_and(|i| i.to_ascii_lowercase().contains(&needle))
+                    });
+                    if !(in_path || in_query || in_body || in_webhook) {
+                        return false;
+                    }
+                }
+                true
+            })
+            .cloned()
+            .collect()
+    }
+
+    pub fn get_entry(&self, id: &str) -> Option<TrafficEntry> {
+        self.entries.read().ok()?.iter().find(|e| e.id == id).cloned()
+    }
+
+    pub fn clear(&self) {
+        if let Ok(mut guard) = self.entries.write() {
+            guard.clear();
+        }
+        let _ = self.events_tx.send(InspectorEvent::EntriesCleared);
+    }
+}
+
+pub fn now_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_entry(id: &str, method: &str, path: &str, status: Option<u16>, kind: TrafficKind) -> TrafficEntry {
+        TrafficEntry {
+            id: id.into(),
+            parent_entry_id: None,
+            tunnel_key: "primary".into(),
+            public_url: "https://demo.telpora.io".into(),
+            local_target: "127.0.0.1:3000".into(),
+            kind,
+            method: method.into(),
+            path: path.into(),
+            query: None,
+            status,
+            duration_ms: Some(10),
+            started_at_ms: now_millis(),
+            request_headers: Vec::new(),
+            request_body: None,
+            request_body_skipped: None,
+            response_headers: Vec::new(),
+            response_body: None,
+            response_body_skipped: None,
+            webhook: None,
+            ws_frames: Vec::new(),
+            sse_events: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn enforces_ring_buffer_bound_and_filters() {
+        let store = InspectorStore::new(10, SkipBodyLogConfig::default(), DecoderRegistry::load_default());
+        for i in 0..15 {
+            store.record_entry(make_entry(
+                &format!("e-{i}"),
+                if i % 2 == 0 { "GET" } else { "POST" },
+                &format!("/items/{i}"),
+                Some(if i % 3 == 0 { 404 } else { 200 }),
+                TrafficKind::Http,
+            ));
+        }
+        let all = store.list_entries(&EntryFilter::default());
+        assert_eq!(all.len(), 10);
+        assert_eq!(all[0].id, "e-14");
+        assert_eq!(all[9].id, "e-5");
+
+        let only_4xx = store.list_entries(&EntryFilter {
+            status: Some("4xx".into()),
+            ..EntryFilter::default()
+        });
+        assert!(only_4xx.iter().all(|e| e.status == Some(404)));
+
+        let only_post = store.list_entries(&EntryFilter {
+            method: Some("post".into()),
+            ..EntryFilter::default()
+        });
+        assert!(only_post.iter().all(|e| e.method == "POST"));
+    }
+
+    #[test]
+    fn skip_body_log_respects_status_extension_content_type_size_and_binary() {
+        let cfg = SkipBodyLogConfig {
+            extensions: vec![".js.map".into()],
+            max_size_bytes: 16,
+            content_types: vec!["image/".into()],
+            statuses: vec![304],
+        };
+        let store = InspectorStore::new(10, cfg, DecoderRegistry::load_default());
+
+        // Status rule
+        let (body, skipped) = store.sanitize_body("/ok", Some(304), &[], b"hello");
+        assert!(body.is_none());
+        assert!(skipped.unwrap().contains("304"));
+
+        // Extension rule
+        let (body, skipped) = store.sanitize_body("/app.js.map", Some(200), &[], b"hello");
+        assert!(body.is_none());
+        assert!(skipped.unwrap().contains("extension"));
+
+        // Content-type rule
+        let (body, skipped) = store.sanitize_body(
+            "/logo",
+            Some(200),
+            &[("Content-Type".into(), "image/png".into())],
+            b"hello",
+        );
+        assert!(body.is_none());
+        assert!(skipped.unwrap().contains("image/png"));
+
+        // Max size rule
+        let (body, skipped) = store.sanitize_body("/big", Some(200), &[], b"0123456789abcdefX");
+        assert!(body.is_none());
+        assert!(skipped.unwrap().contains("16 byte limit"));
+
+        // Binary UTF-8 guard
+        let (body, skipped) = store.sanitize_body("/bin", Some(200), &[], &[0xff, 0xfe, 0x00]);
+        assert!(body.is_none());
+        assert!(skipped.unwrap().contains("Binary payload"));
+
+        // Valid UTF-8 within limit
+        let (body, skipped) = store.sanitize_body("/api", Some(200), &[], b"{\"ok\":true}");
+        assert_eq!(body.as_deref(), Some("{\"ok\":true}"));
+        assert!(skipped.is_none());
+    }
+}

@@ -1,0 +1,18 @@
+id = "slack"
+title = "Slack"
+badge_color = "#4a154b"
+
+[match]
+headers_present = ["x-slack-signature"]
+
+[extract]
+event_label_json_path = "$.event.type"
+id_json_path = "$.event_id"
+
+[[extract.summary_fields]]
+label = "Team"
+json_path = "$.team_id"
+
+[[extract.summary_fields]]
+label = "Channel"
+json_path = "$.event.channel"

@@ -1,0 +1,18 @@
+id = "shopify"
+title = "Shopify"
+badge_color = "#95bf47"
+
+[match]
+headers_present = ["x-shopify-hmac-sha256"]
+
+[extract]
+event_label_json_path = "$.topic"
+id_json_path = "$.id"
+
+[[extract.summary_fields]]
+label = "Order"
+json_path = "$.name"
+
+[[extract.summary_fields]]
+label = "Total"
+json_path = "$.total_price"
