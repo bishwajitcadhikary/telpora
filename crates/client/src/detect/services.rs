@@ -47,8 +47,16 @@ pub async fn discover_local_services(extra_dirs: &[PathBuf]) -> Vec<DiscoveredSe
         }
     }
 
-    // 2. Scan running Docker containers (`docker ps`) without blocking.
-    for svc in scan_running_docker_containers() {
+    // 2. Scan running Docker containers (`docker ps`) off the Tokio worker threads with a 2s cap.
+    let docker_services = tokio::time::timeout(
+        Duration::from_secs(2),
+        tokio::task::spawn_blocking(scan_running_docker_containers),
+    )
+    .await
+    .ok()
+    .and_then(|r| r.ok())
+    .unwrap_or_default();
+    for svc in docker_services {
         if seen_targets.insert(svc.target.clone()) {
             found.push(svc);
         }
@@ -72,24 +80,33 @@ pub async fn discover_local_services(extra_dirs: &[PathBuf]) -> Vec<DiscoveredSe
         }
     }
 
-    // 4. Concurrently probe common localhost dev ports (fast 80ms timeout).
+    // 4. Concurrently probe common localhost dev ports over both IPv4 and IPv6 loopback (fast 80ms timeout).
     let mut handles = Vec::new();
     for &(port, proto, label) in COMMON_DEV_PORTS {
         handles.push(tokio::spawn(async move {
-            let addr: SocketAddr = ([127, 0, 0, 1], port).into();
-            let open = tokio::time::timeout(Duration::from_millis(80), TcpStream::connect(addr))
+            let v4: SocketAddr = ([127, 0, 0, 1], port).into();
+            let v6: SocketAddr = ([0, 0, 0, 0, 0, 0, 0, 1], port).into();
+            let open_v4 = tokio::time::timeout(Duration::from_millis(80), TcpStream::connect(v4))
                 .await
                 .is_ok_and(|r| r.is_ok());
-            (open, port, proto, label)
+            let open_v6 = if open_v4 {
+                false
+            } else {
+                tokio::time::timeout(Duration::from_millis(80), TcpStream::connect(v6))
+                    .await
+                    .is_ok_and(|r| r.is_ok())
+            };
+            (open_v4 || open_v6, open_v6, port, proto, label)
         }));
     }
 
     for handle in handles {
-        if let Ok((true, port, proto, label)) = handle.await {
+        if let Ok((true, ipv6_only, port, proto, label)) = handle.await {
+            let host = if ipv6_only { "[::1]" } else { "127.0.0.1" };
             let target = if proto == "http" {
-                format!("http://127.0.0.1:{port}")
+                format!("http://{host}:{port}")
             } else {
-                format!("127.0.0.1:{port}")
+                format!("{host}:{port}")
             };
             if seen_targets.insert(target.clone()) {
                 let source = if port == 5173 || port == 5174 { "vite" } else { "port" };
@@ -132,27 +149,42 @@ fn scan_herd_and_valet_sites(extra_dirs: &[PathBuf]) -> Vec<DiscoveredService> {
     if let Some(home) = dirs::home_dir() {
         let candidates = [
             home.join("Library/Application Support/Herd/config/valet/Sites"),
+            home.join(".config/herd/config/valet/Sites"),
             home.join(".config/valet/Sites"),
+            home.join(".valet/Sites"),
         ];
         for sites_dir in candidates {
             let Ok(entries) = std::fs::read_dir(&sites_dir) else {
                 continue;
             };
+            let tld = sites_dir
+                .parent()
+                .map(|p| herd::read_valet_tld(&p.join("config.json")))
+                .unwrap_or_else(|| "test".to_owned());
             for entry in entries.flatten().take(24) {
                 let name = entry.file_name().to_string_lossy().to_string();
                 if name.starts_with('.') {
                     continue;
                 }
-                let host = format!("{name}.test");
+                let host = format!("{name}.{tld}");
                 if seen_hosts.insert(host.clone()) {
+                    let has_tls_cert = sites_dir
+                        .parent()
+                        .map(|parent| parent.join("Certificates").join(format!("{host}.crt")).exists())
+                        .unwrap_or(false);
+                    let scheme = if has_tls_cert { "https" } else { "http" };
                     results.push(DiscoveredService {
                         id: format!("herd-{host}"),
                         name: host.clone(),
                         source: "herd".into(),
                         protocol: "http".into(),
-                        target: format!("http://{host}"),
+                        target: format!("{scheme}://{host}"),
                         suggested_subdomain: Some(sanitize_subdomain(&name)),
-                        detail: "Herd / Valet linked site".into(),
+                        detail: if has_tls_cert {
+                            "Herd / Valet linked site (HTTPS)".into()
+                        } else {
+                            "Herd / Valet linked site".into()
+                        },
                     });
                 }
             }

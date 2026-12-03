@@ -2,6 +2,7 @@ pub mod api_client;
 pub mod auth;
 pub mod cli_installer;
 pub mod config;
+pub mod daemon;
 pub mod decoders;
 pub mod detect;
 pub mod inspector;

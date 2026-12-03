@@ -2,16 +2,20 @@ pub mod commands;
 pub mod state;
 pub mod tray;
 
+use std::collections::HashSet;
+use std::time::Duration;
+
 use tauri::{AppHandle, Emitter, Manager, WindowEvent};
 use tauri_plugin_autostart::MacosLauncher;
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 use tauri_plugin_notification::NotificationExt;
 use telpora_client::cli_installer::{CliInstallStatus, check_cli_status, install_bundled_cli};
 use telpora_client::config::GlobalConfig;
+use telpora_client::daemon::protocol::DaemonEvent;
 use telpora_client::inspector::store::InspectorEvent;
-use telpora_client::tunnel::manager::TunnelManagerEvent;
+use telpora_client::tunnel::manager::{ManagedTunnelSnapshot, TunnelManagerEvent};
 
-use crate::state::AppState;
+use crate::state::{AppState, DaemonBackend};
 
 fn apply_native_vibrancy(app: &AppHandle) {
     #[cfg(target_os = "macos")]
@@ -41,18 +45,21 @@ fn apply_native_vibrancy(app: &AppHandle) {
     }
 }
 
-fn spawn_event_bridges(app: AppHandle, state: &AppState) {
-    let mut inspector_rx = state.inspector.subscribe();
-    let app_for_inspector = app.clone();
-    tauri::async_runtime::spawn(async move {
-        let mut notified_5xx = std::collections::HashSet::<String>::new();
-        while let Ok(evt) = inspector_rx.recv().await {
-            let _ = app_for_inspector.emit("inspector://event", &evt);
+fn active_tunnel_count(tunnels: &[ManagedTunnelSnapshot]) -> usize {
+    tunnels
+        .iter()
+        .filter(|t| matches!(t.status.as_str(), "connected" | "connecting" | "reconnecting"))
+        .count()
+}
 
-            match &evt {
+fn dispatch_daemon_event(app: &AppHandle, state: &AppState, notified_5xx: &mut HashSet<String>, evt: DaemonEvent) {
+    match evt {
+        DaemonEvent::Inspector(ievt) => {
+            let _ = app.emit("inspector://event", &ievt);
+            match &ievt {
                 InspectorEvent::BreakpointHit { paused } => {
-                    let _ = app_for_inspector.emit("inspector://breakpoint-hit", paused);
-                    let _ = app_for_inspector
+                    let _ = app.emit("inspector://breakpoint-hit", paused);
+                    let _ = app
                         .notification()
                         .builder()
                         .title("Telpora Breakpoint Paused")
@@ -71,8 +78,8 @@ fn spawn_event_bridges(app: AppHandle, state: &AppState) {
                             notified_5xx.clear();
                             notified_5xx.insert(entry.id.clone());
                         }
-                        if GlobalConfig::load().map(|c| c.desktop.notify_on_5xx).unwrap_or(true) {
-                            let _ = app_for_inspector
+                        if state.desktop_prefs().notify_on_5xx {
+                            let _ = app
                                 .notification()
                                 .builder()
                                 .title(format!("HTTP {status} on {}", entry.tunnel_key))
@@ -84,24 +91,16 @@ fn spawn_event_bridges(app: AppHandle, state: &AppState) {
                 _ => {}
             }
         }
-    });
-
-    let mut tunnels_rx = state.tunnels.subscribe();
-    let app_for_tunnels = app;
-    tauri::async_runtime::spawn(async move {
-        while let Ok(evt) = tunnels_rx.recv().await {
-            let _ = app_for_tunnels.emit("tunnels://event", &evt);
-            match &evt {
+        DaemonEvent::Tunnel(tevt) => {
+            let _ = app.emit("tunnels://event", &tevt);
+            match &tevt {
                 TunnelManagerEvent::Updated { tunnels } => {
-                    tray::update_tray_tunnel_count(&app_for_tunnels, tunnels.len());
-                    let _ = app_for_tunnels.emit("tunnels://updated", tunnels);
+                    tray::update_tray_tunnel_count(app, active_tunnel_count(tunnels));
+                    let _ = app.emit("tunnels://updated", tunnels);
                 }
                 TunnelManagerEvent::Disconnected { name, reason, .. } => {
-                    if GlobalConfig::load()
-                        .map(|c| c.desktop.notify_on_disconnect)
-                        .unwrap_or(true)
-                    {
-                        let _ = app_for_tunnels
+                    if state.desktop_prefs().notify_on_disconnect {
+                        let _ = app
                             .notification()
                             .builder()
                             .title(format!("Tunnel `{name}` Disconnected"))
@@ -114,11 +113,8 @@ fn spawn_event_bridges(app: AppHandle, state: &AppState) {
                     queued_count,
                     ..
                 } => {
-                    if GlobalConfig::load()
-                        .map(|c| c.desktop.notify_on_inbox_replay)
-                        .unwrap_or(true)
-                    {
-                        let _ = app_for_tunnels
+                    if state.desktop_prefs().notify_on_inbox_replay {
+                        let _ = app
                             .notification()
                             .builder()
                             .title("Cloud Webhook Inbox Replaying")
@@ -128,6 +124,62 @@ fn spawn_event_bridges(app: AppHandle, state: &AppState) {
                 }
                 TunnelManagerEvent::Error { .. } => {}
             }
+        }
+        DaemonEvent::RulesChanged => {
+            let _ = app.emit("daemon://rules-changed", ());
+        }
+        DaemonEvent::Shutdown => {}
+    }
+}
+
+fn spawn_event_bridges(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let mut notified_5xx = HashSet::<String>::new();
+
+        loop {
+            let state = app.state::<AppState>();
+            let backend = match state.ensure_backend().await {
+                Ok(b) => b,
+                Err(_) => {
+                    tokio::time::sleep(Duration::from_millis(750)).await;
+                    continue;
+                }
+            };
+
+            if let Ok(tunnels) = state.tunnels_list().await {
+                tray::update_tray_tunnel_count(&app, active_tunnel_count(&tunnels));
+                let _ = app.emit("tunnels://updated", &tunnels);
+            }
+
+            match backend {
+                DaemonBackend::Embedded(handle) => {
+                    let mut rx = handle.runtime.subscribe();
+                    while let Ok(evt) = rx.recv().await {
+                        let is_shutdown = matches!(evt, DaemonEvent::Shutdown);
+                        dispatch_daemon_event(&app, &state, &mut notified_5xx, evt);
+                        if is_shutdown {
+                            break;
+                        }
+                    }
+                }
+                DaemonBackend::Remote(client) => match client.subscribe_events().await {
+                    Ok(mut rx) => {
+                        while let Some(evt) = rx.recv().await {
+                            let is_shutdown = matches!(evt, DaemonEvent::Shutdown);
+                            dispatch_daemon_event(&app, &state, &mut notified_5xx, evt);
+                            if is_shutdown {
+                                break;
+                            }
+                        }
+                        state.reset_remote_backend().await;
+                    }
+                    Err(_) => {
+                        state.reset_remote_backend().await;
+                    }
+                },
+            }
+
+            tokio::time::sleep(Duration::from_millis(400)).await;
         }
     });
 }
@@ -181,14 +233,16 @@ pub fn run() {
             tray::setup_tray(&handle)?;
             register_global_palette_shortcut(&handle);
             maybe_auto_install_cli();
-
-            let state = app.state::<AppState>();
-            spawn_event_bridges(handle, &state);
+            spawn_event_bridges(handle);
             Ok(())
         })
         .on_window_event(|window, event| match (window.label(), event) {
             ("main", WindowEvent::CloseRequested { api, .. }) => {
-                let close_to_tray = GlobalConfig::load().map(|c| c.desktop.close_to_tray).unwrap_or(true);
+                let close_to_tray = window
+                    .app_handle()
+                    .try_state::<AppState>()
+                    .map(|s| s.desktop_prefs().close_to_tray)
+                    .unwrap_or(true);
                 if close_to_tray {
                     api.prevent_close();
                     let _ = window.hide();
@@ -240,6 +294,8 @@ pub fn run() {
             commands::stacks::stack_stop,
             // Cloud Resources & Regions
             commands::cloud::cloud_usage,
+            commands::cloud::cloud_tunnels_list,
+            commands::cloud::cloud_tunnel_disconnect,
             commands::cloud::cloud_subdomains_list,
             commands::cloud::cloud_subdomains_create,
             commands::cloud::cloud_subdomains_toggle_inbox,

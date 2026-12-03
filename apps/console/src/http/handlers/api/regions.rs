@@ -1,9 +1,14 @@
 use std::collections::BTreeMap;
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 use laravel::prelude::*;
 use serde::Serialize;
 
 use crate::config::Telpora;
+
+static REGIONS_CACHE: LazyLock<Mutex<Option<(Instant, RegionsResponse)>>> = LazyLock::new(|| Mutex::new(None));
+const REGIONS_CACHE_TTL: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Serialize)]
 pub struct RegionInfo {
@@ -15,13 +20,44 @@ pub struct RegionInfo {
     pub active_tunnels: usize,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct RegionsResponse {
     pub default_region: String,
     pub regions: Vec<RegionInfo>,
 }
 
+async fn scan_edge_node_keys(conn: &mut redis::aio::MultiplexedConnection) -> Vec<String> {
+    let mut keys = Vec::new();
+    let mut cursor: u64 = 0;
+    for _ in 0..32 {
+        let Ok((next_cursor, batch)) = redis::cmd("SCAN")
+            .arg(cursor)
+            .arg("MATCH")
+            .arg("telpora:edge:node:*")
+            .arg("COUNT")
+            .arg(100)
+            .query_async::<(u64, Vec<String>)>(conn)
+            .await
+        else {
+            break;
+        };
+        keys.extend(batch);
+        cursor = next_cursor;
+        if cursor == 0 {
+            break;
+        }
+    }
+    keys
+}
+
 pub async fn index() -> laravel::Result<Json<RegionsResponse>> {
+    if let Ok(guard) = REGIONS_CACHE.lock()
+        && let Some((ts, cached)) = guard.as_ref()
+        && ts.elapsed() < REGIONS_CACHE_TTL
+    {
+        return Ok(Json(cached.clone()));
+    }
+
     let telpora = Telpora::current();
     let mut regions_map: BTreeMap<String, RegionInfo> = BTreeMap::new();
 
@@ -29,11 +65,8 @@ pub async fn index() -> laravel::Result<Json<RegionsResponse>> {
         && !redis_url.trim().is_empty()
         && let Ok(client) = redis::Client::open(redis_url.trim())
         && let Ok(mut conn) = client.get_multiplexed_async_connection().await
-        && let Ok(keys) = redis::cmd("KEYS")
-            .arg("telpora:edge:node:*")
-            .query_async::<Vec<String>>(&mut conn)
-            .await
     {
+        let keys = scan_edge_node_keys(&mut conn).await;
         for key in keys {
             let Ok(fields) = redis::cmd("HGETALL")
                 .arg(&key)
@@ -71,7 +104,7 @@ pub async fn index() -> laravel::Result<Json<RegionsResponse>> {
                 RegionInfo {
                     id: region.clone(),
                     label: region.to_uppercase(),
-                    edge_url: format!("{}://{}/_telpora/connect", scheme.0, host),
+                    edge_url: format!("{}://{}{}", scheme.0, host, telpora_protocol::CONTROL_PATH),
                     ping_url: format!("{}://{}/_telpora/ping", scheme.1, host),
                     healthy_nodes: 0,
                     active_tunnels: 0,
@@ -99,7 +132,7 @@ pub async fn index() -> laravel::Result<Json<RegionsResponse>> {
             RegionInfo {
                 id: telpora.edge_region.clone(),
                 label: telpora.edge_region.to_uppercase(),
-                edge_url: format!("{ws_scheme}://{host}/_telpora/connect"),
+                edge_url: format!("{ws_scheme}://{host}{}", telpora_protocol::CONTROL_PATH),
                 ping_url: format!("{http_scheme}://{host}/_telpora/ping"),
                 healthy_nodes: 1,
                 active_tunnels: 0,
@@ -107,8 +140,12 @@ pub async fn index() -> laravel::Result<Json<RegionsResponse>> {
         );
     }
 
-    Ok(Json(RegionsResponse {
+    let response = RegionsResponse {
         default_region: telpora.edge_region,
         regions: regions_map.into_values().collect(),
-    }))
+    };
+    if let Ok(mut guard) = REGIONS_CACHE.lock() {
+        *guard = Some((Instant::now(), response.clone()));
+    }
+    Ok(Json(response))
 }

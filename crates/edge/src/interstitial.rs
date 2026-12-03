@@ -192,7 +192,17 @@ pub fn render_interstitial_page(host: &str, requested_path_and_query: &str) -> R
 </html>"#
     );
 
-    (StatusCode::OK, [("content-type", "text/html; charset=utf-8")], html).into_response()
+    (
+        StatusCode::OK,
+        [
+            ("content-type", "text/html; charset=utf-8"),
+            ("x-frame-options", "DENY"),
+            ("content-security-policy", "frame-ancestors 'none'"),
+            ("cache-control", "no-store"),
+        ],
+        html,
+    )
+        .into_response()
 }
 
 pub fn render_tunnel_not_found(host: &str, headers: &HeaderMap) -> Response<Body> {

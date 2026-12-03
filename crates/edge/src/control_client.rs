@@ -134,10 +134,16 @@ pub struct HttpControlPlaneClient {
 
 impl HttpControlPlaneClient {
     pub fn new(base_url: impl Into<String>, internal_secret: impl Into<String>) -> Self {
+        let http = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(10))
+            .connect_timeout(std::time::Duration::from_secs(5))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
         Self {
             base_url: base_url.into().trim_end_matches('/').to_owned(),
             internal_secret: internal_secret.into(),
-            http: reqwest::Client::new(),
+            http,
         }
     }
 }
@@ -182,7 +188,8 @@ impl ControlPlaneClient for HttpControlPlaneClient {
 
     async fn report_session_closed(&self, report: SessionDisconnectReport) -> Result<(), EdgeError> {
         let session_id = report.session_id.clone();
-        self.http
+        let resp = self
+            .http
             .post(format!(
                 "{}/internal/v1/sessions/{session_id}/disconnect",
                 self.base_url
@@ -192,6 +199,13 @@ impl ControlPlaneClient for HttpControlPlaneClient {
             .send()
             .await
             .map_err(|err| EdgeError::ControlPlane(err.to_string()))?;
+
+        if !resp.status().is_success() {
+            return Err(EdgeError::ControlPlane(format!(
+                "disconnect report returned HTTP {}",
+                resp.status().as_u16()
+            )));
+        }
 
         Ok(())
     }
@@ -222,7 +236,10 @@ impl ControlPlaneClient for HttpControlPlaneClient {
             });
             Ok(parsed.exceeded_workspace_ids)
         } else {
-            Ok(Vec::new())
+            Err(EdgeError::ControlPlane(format!(
+                "usage flush returned HTTP {}",
+                resp.status().as_u16()
+            )))
         }
     }
 

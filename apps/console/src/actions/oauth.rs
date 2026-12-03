@@ -105,6 +105,8 @@ impl OAuthExchange for LiveOAuthExchange {
         let cfg = OAuthConfig::current();
         let client = reqwest::Client::builder()
             .user_agent("telpora-server/0.1")
+            .timeout(std::time::Duration::from_secs(10))
+            .connect_timeout(std::time::Duration::from_secs(5))
             .build()
             .map_err(|e| e.to_string())?;
 
@@ -307,6 +309,14 @@ pub async fn complete_oauth_profile(
         }
         existing_user
     } else {
+        let registration_enabled = crate::models::AppSetting::find("registration_enabled".to_owned())
+            .await?
+            .and_then(|s| s.value.as_bool())
+            .unwrap_or(true);
+        if !registration_enabled {
+            return Ok(Err("New user registrations are currently disabled.".to_owned()));
+        }
+
         let created = create!(User {
             name: &profile.name,
             email: &normalized_email,

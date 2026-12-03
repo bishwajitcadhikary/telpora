@@ -12,7 +12,10 @@ path = "src/main.rs"
 [dependencies]
 axum = { workspace = true }
 clap = { workspace = true }
+clap_complete = "4"
 mime_guess = "2"
+qrcode = { workspace = true }
 rust-embed = "8"
+serde_json = { workspace = true }
 telpora-client = { workspace = true }
 tokio = { workspace = true }

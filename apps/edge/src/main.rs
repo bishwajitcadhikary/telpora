@@ -5,9 +5,15 @@ use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
-        .init();
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    let json_logs = std::env::var("LOG_FORMAT")
+        .ok()
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("json"));
+    if json_logs {
+        tracing_subscriber::fmt().json().with_env_filter(filter).init();
+    } else {
+        tracing_subscriber::fmt().with_env_filter(filter).init();
+    }
 
     let control_url = std::env::var("TELPORA_CONTROL_URL").unwrap_or_else(|_| "http://127.0.0.1:8000".to_owned());
     let internal_secret = std::env::var("TELPORA_EDGE_SECRET").unwrap_or_default();

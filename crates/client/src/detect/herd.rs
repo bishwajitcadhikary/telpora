@@ -31,9 +31,14 @@ pub fn detect_herd_or_valet(cwd: &Path) -> Option<DetectedHerdSite> {
             home.join("Library/Application Support/Herd/config/valet/Certificates"),
         ),
         (
+            home.join(".config/herd/config/valet/config.json"),
+            home.join(".config/herd/config/valet/Certificates"),
+        ),
+        (
             home.join(".config/valet/config.json"),
             home.join(".config/valet/Certificates"),
         ),
+        (home.join(".valet/config.json"), home.join(".valet/Certificates")),
     ];
 
     for (config_path, certs_dir) in candidates {
@@ -43,6 +48,15 @@ pub fn detect_herd_or_valet(cwd: &Path) -> Option<DetectedHerdSite> {
     }
 
     None
+}
+
+pub fn read_valet_tld(config_path: &Path) -> String {
+    std::fs::read_to_string(config_path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<ValetConfig>(&raw).ok())
+        .map(|cfg| cfg.tld.trim_start_matches('.').to_ascii_lowercase())
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(default_tld)
 }
 
 pub fn detect_from_config(cwd: &Path, config_path: &Path, certs_dir: &Path) -> Option<DetectedHerdSite> {
@@ -66,7 +80,8 @@ pub fn detect_from_config(cwd: &Path, config_path: &Path, certs_dir: &Path) -> O
     let host = format!("{site_name}.{tld}");
     let cert_file = certs_dir.join(format!("{host}.crt"));
     let has_tls_cert = cert_file.is_file();
-    let target_url = format!("http://{host}");
+    let scheme = if has_tls_cert { "https" } else { "http" };
+    let target_url = format!("{scheme}://{host}");
 
     Some(DetectedHerdSite {
         site_name,
@@ -104,7 +119,7 @@ mod tests {
         assert_eq!(detected.host, "my-shop.test");
         assert_eq!(detected.tld, "test");
         assert!(detected.has_tls_cert);
-        assert_eq!(detected.target_url, "http://my-shop.test");
+        assert_eq!(detected.target_url, "https://my-shop.test");
 
         let _ = std::fs::remove_dir_all(&base);
     }

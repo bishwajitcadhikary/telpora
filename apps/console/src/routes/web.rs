@@ -4,13 +4,15 @@ use laravel::prelude::*;
 
 use crate::http::handlers::{
     admin, alert_channels, api_tokens, auth, custom_domain_verifications, custom_domains, dashboard,
-    device_authorizations, reserved_subdomains, reserved_tcp_ports, security_settings, teams, tunnels, webhook_inbox,
-    welcome,
+    device_authorizations, health, reserved_subdomains, reserved_tcp_ports, security_settings, teams, tunnels,
+    webhook_inbox, welcome,
 };
 use crate::http::middleware::RequireAdmin;
 
 pub fn routes(route: &mut Router) {
     route.get("/", welcome::show);
+    route.get("/readyz", health::readyz);
+    route.get("/metrics", health::metrics);
 
     route.middleware(RedirectIfAuthenticated).group(|guest| {
         guest.get("/login", auth::sessions::create);
@@ -38,12 +40,20 @@ pub fn routes(route: &mut Router) {
             .post("/two-factor-challenge", auth::two_factor::challenge_verify)
             .middleware(Throttle::per_minute(10).bucket("2fa-challenge"));
 
-        guest.post("/auth/passkeys/login/start", auth::passkeys::login_start);
-        guest.post("/auth/passkeys/login/finish", auth::passkeys::login_finish);
+        guest
+            .post("/auth/passkeys/login/start", auth::passkeys::login_start)
+            .middleware(Throttle::per_minute(10).bucket("passkey-login"));
+        guest
+            .post("/auth/passkeys/login/finish", auth::passkeys::login_finish)
+            .middleware(Throttle::per_minute(10).bucket("passkey-login"));
     });
 
-    route.get("/auth/oauth/{provider}/redirect", auth::oauth::redirect);
-    route.get("/auth/oauth/{provider}/callback", auth::oauth::callback);
+    route
+        .get("/auth/oauth/{provider}/redirect", auth::oauth::redirect)
+        .middleware(Throttle::per_minute(20).bucket("oauth"));
+    route
+        .get("/auth/oauth/{provider}/callback", auth::oauth::callback)
+        .middleware(Throttle::per_minute(20).bucket("oauth"));
 
     route.middleware(Authenticate).group(|authed| {
         authed.post("/logout", auth::sessions::destroy);
@@ -87,7 +97,9 @@ pub fn routes(route: &mut Router) {
         authed.delete("/tokens/{api_token}", api_tokens::destroy);
 
         authed.get("/device", device_authorizations::show);
-        authed.post("/device", device_authorizations::store);
+        authed
+            .post("/device", device_authorizations::store)
+            .middleware(Throttle::per_minute(15).bucket("device-approve"));
 
         authed.get("/settings/security", security_settings::index);
         authed.delete("/settings/security/oauth/{social_account}", auth::oauth::unlink);

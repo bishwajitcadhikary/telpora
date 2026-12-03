@@ -1,0 +1,154 @@
+# Hardened Production Docker Compose stack for Telpora (Control Plane + Standalone Edge + Worker + Scheduler)
+# Supports both Resend (`MAIL_MAILER=resend`) and AWS SES (`MAIL_MAILER=ses`) via `.env`.
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "25m"
+    max-file: "5"
+
+x-hardening: &default-hardening
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  ulimits:
+    nofile:
+      soft: 65536
+      hard: 65536
+  logging: *default-logging
+  restart: unless-stopped
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-telpora}
+      POSTGRES_USER: ${POSTGRES_USER:-telpora}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes:
+      - telpora_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-telpora} -d ${POSTGRES_DB:-telpora}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    logging: *default-logging
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    volumes:
+      - telpora_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    logging: *default-logging
+    restart: unless-stopped
+
+  console:
+    build:
+      context: ../..
+      dockerfile: infra/docker/console.dockerfile
+    image: telpora-console:latest
+    env_file:
+      - .env
+    environment:
+      APP_ENV: production
+      APP_DEBUG: "false"
+      TELPORA_EMBEDDED_EDGE: "false"
+      DATABASE_URL: postgres://${POSTGRES_USER:-telpora}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-telpora}
+      REDIS_URL: redis://redis:6379
+    ports:
+      - "${TELPORA_CONSOLE_BIND:-127.0.0.1:8100}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    <<: *default-hardening
+
+  worker:
+    image: telpora-console:latest
+    command: ["queue:work", "--sleep", "2", "--tries", "3"]
+    env_file:
+      - .env
+    environment:
+      APP_ENV: production
+      APP_DEBUG: "false"
+      TELPORA_EMBEDDED_EDGE: "false"
+      DATABASE_URL: postgres://${POSTGRES_USER:-telpora}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-telpora}
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      disable: true
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    <<: *default-hardening
+
+  scheduler:
+    image: telpora-console:latest
+    command: ["schedule:work"]
+    env_file:
+      - .env
+    environment:
+      APP_ENV: production
+      APP_DEBUG: "false"
+      TELPORA_EMBEDDED_EDGE: "false"
+      DATABASE_URL: postgres://${POSTGRES_USER:-telpora}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-telpora}
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      disable: true
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    <<: *default-hardening
+
+  edge:
+    build:
+      context: ../..
+      dockerfile: infra/docker/edge.dockerfile
+    image: telpora-edge:latest
+    env_file:
+      - .env
+    environment:
+      TELPORA_CONTROL_URL: http://console:8000
+      TELPORA_EDGE_ADDR: 0.0.0.0:8080
+      REDIS_URL: redis://redis:6379
+      LOG_FORMAT: json
+    ports:
+      - "${TELPORA_EDGE_BIND:-127.0.0.1:8180}:8080"
+      - "${TELPORA_TCP_PORT_RANGE:-20000-20099}:${TELPORA_TCP_PORT_RANGE:-20000-20099}"
+    depends_on:
+      console:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    <<: *default-hardening
+
+volumes:
+  telpora_pg_data:
+  telpora_redis_data:

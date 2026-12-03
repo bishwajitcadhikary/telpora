@@ -10,8 +10,11 @@ use crate::inspector::store::{InspectorStore, SseEventRecord, WsFrameRecord, now
 
 /// Lightweight incremental RFC 6455 WebSocket frame sniffer.
 /// Observes raw bytes flowing in one direction without altering the wire stream.
+/// Handles arbitrarily large binary frames (>256 KiB) cleanly via `skip_remaining`
+/// without losing frame alignment.
 pub struct WsFrameSniffer {
     buf: Vec<u8>,
+    skip_remaining: usize,
     direction: String,
     entry_id: String,
     store: Arc<InspectorStore>,
@@ -21,30 +24,70 @@ impl WsFrameSniffer {
     pub fn new(direction: &str, entry_id: String, store: Arc<InspectorStore>) -> Self {
         Self {
             buf: Vec::new(),
+            skip_remaining: 0,
             direction: direction.to_owned(),
             entry_id,
             store,
         }
     }
 
-    pub fn feed(&mut self, chunk: &[u8]) {
-        if self.buf.len().saturating_add(chunk.len()) > 256 * 1024 {
-            // Keep sniffer memory bounded on giant binary transfers.
-            self.buf.clear();
-            return;
+    pub fn feed(&mut self, mut chunk: &[u8]) {
+        if self.skip_remaining > 0 {
+            if chunk.len() <= self.skip_remaining {
+                self.skip_remaining -= chunk.len();
+                return;
+            }
+            chunk = &chunk[self.skip_remaining..];
+            self.skip_remaining = 0;
         }
+
         self.buf.extend_from_slice(chunk);
 
-        while let Some((consumed, frame)) = parse_one_ws_frame(&self.buf, &self.direction) {
-            self.buf.drain(..consumed);
-            self.store.push_ws_frame(&self.entry_id, frame);
+        loop {
+            match parse_one_ws_frame(&self.buf, &self.direction) {
+                ParsedWsStep::Frame { consumed, frame } => {
+                    self.buf.drain(..consumed);
+                    self.store.push_ws_frame(&self.entry_id, frame);
+                }
+                ParsedWsStep::SkipOversized {
+                    header_len,
+                    remaining_payload,
+                    frame,
+                } => {
+                    let available_payload = self.buf.len().saturating_sub(header_len);
+                    self.store.push_ws_frame(&self.entry_id, frame);
+                    if available_payload >= remaining_payload {
+                        self.buf.drain(..header_len + remaining_payload);
+                    } else {
+                        self.skip_remaining = remaining_payload - available_payload;
+                        self.buf.clear();
+                        break;
+                    }
+                }
+                ParsedWsStep::NeedMore => break,
+            }
         }
     }
 }
 
-fn parse_one_ws_frame(buf: &[u8], direction: &str) -> Option<(usize, WsFrameRecord)> {
+enum ParsedWsStep {
+    Frame {
+        consumed: usize,
+        frame: WsFrameRecord,
+    },
+    SkipOversized {
+        header_len: usize,
+        remaining_payload: usize,
+        frame: WsFrameRecord,
+    },
+    NeedMore,
+}
+
+const MAX_BUFFERED_WS_FRAME: usize = 256 * 1024;
+
+fn parse_one_ws_frame(buf: &[u8], direction: &str) -> ParsedWsStep {
     if buf.len() < 2 {
-        return None;
+        return ParsedWsStep::NeedMore;
     }
     let b0 = buf[0];
     let b1 = buf[1];
@@ -55,22 +98,28 @@ fn parse_one_ws_frame(buf: &[u8], direction: &str) -> Option<(usize, WsFrameReco
 
     if payload_len == 126 {
         if buf.len() < offset + 2 {
-            return None;
+            return ParsedWsStep::NeedMore;
         }
         payload_len = u16::from_be_bytes([buf[offset], buf[offset + 1]]) as usize;
         offset += 2;
     } else if payload_len == 127 {
         if buf.len() < offset + 8 {
-            return None;
+            return ParsedWsStep::NeedMore;
         }
-        let len64 = u64::from_be_bytes(buf[offset..offset + 8].try_into().ok()?);
-        payload_len = usize::try_from(len64).ok()?;
+        let Ok(slice8) = buf[offset..offset + 8].try_into() else {
+            return ParsedWsStep::NeedMore;
+        };
+        let len64 = u64::from_be_bytes(slice8);
+        let Ok(len_usize) = usize::try_from(len64) else {
+            return ParsedWsStep::NeedMore;
+        };
+        payload_len = len_usize;
         offset += 8;
     }
 
     let mask_key = if masked {
         if buf.len() < offset + 4 {
-            return None;
+            return ParsedWsStep::NeedMore;
         }
         let key = [buf[offset], buf[offset + 1], buf[offset + 2], buf[offset + 3]];
         offset += 4;
@@ -79,9 +128,38 @@ fn parse_one_ws_frame(buf: &[u8], direction: &str) -> Option<(usize, WsFrameReco
         None
     };
 
-    let total_len = offset.checked_add(payload_len)?;
+    let opcode = match opcode_num {
+        0x0 => "continuation",
+        0x1 => "text",
+        0x2 => "binary",
+        0x8 => "close",
+        0x9 => "ping",
+        0xA => "pong",
+        _ => "other",
+    };
+
+    let Some(total_len) = offset.checked_add(payload_len) else {
+        return ParsedWsStep::NeedMore;
+    };
+
+    // For frames larger than 256 KiB, emit a metadata preview immediately and skip remaining bytes
+    // cleanly while preserving exact RFC 6455 frame boundaries for subsequent frames!
+    if payload_len > MAX_BUFFERED_WS_FRAME {
+        return ParsedWsStep::SkipOversized {
+            header_len: offset,
+            remaining_payload: payload_len,
+            frame: WsFrameRecord {
+                direction: direction.to_owned(),
+                opcode: opcode.to_owned(),
+                preview: format!("<oversized {opcode} frame: {payload_len} bytes>"),
+                size_bytes: payload_len,
+                timestamp_ms: now_millis(),
+            },
+        };
+    }
+
     if buf.len() < total_len {
-        return None;
+        return ParsedWsStep::NeedMore;
     }
 
     let raw_payload = &buf[offset..total_len];
@@ -95,16 +173,6 @@ fn parse_one_ws_frame(buf: &[u8], direction: &str) -> Option<(usize, WsFrameReco
         unmasked.push(val);
     }
 
-    let opcode = match opcode_num {
-        0x0 => "continuation",
-        0x1 => "text",
-        0x2 => "binary",
-        0x8 => "close",
-        0x9 => "ping",
-        0xA => "pong",
-        _ => "other",
-    };
-
     let preview = if opcode_num == 0x1 {
         String::from_utf8_lossy(&unmasked).into_owned()
     } else if opcode_num == 0x8 && unmasked.len() >= 2 {
@@ -117,16 +185,16 @@ fn parse_one_ws_frame(buf: &[u8], direction: &str) -> Option<(usize, WsFrameReco
         format!("<{} bytes>", payload_len)
     };
 
-    Some((
-        total_len,
-        WsFrameRecord {
+    ParsedWsStep::Frame {
+        consumed: total_len,
+        frame: WsFrameRecord {
             direction: direction.to_owned(),
             opcode: opcode.to_owned(),
             preview,
             size_bytes: payload_len,
             timestamp_ms: now_millis(),
         },
-    ))
+    }
 }
 
 /// Incremental SSE (`text/event-stream`) parser that emits `SseEventRecord` on blank-line boundaries.
@@ -298,6 +366,14 @@ where
             other => other,
         }
     }
+
+    fn is_end_stream(&self) -> bool {
+        self.inner.is_end_stream()
+    }
+
+    fn size_hint(&self) -> hyper::body::SizeHint {
+        self.inner.size_hint()
+    }
 }
 
 pub async fn copy_bidirectional_sniffed<A, B>(
@@ -312,11 +388,12 @@ where
 {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+    let started = std::time::Instant::now();
     let (mut a_read, mut a_write) = tokio::io::split(a);
     let (mut b_read, mut b_write) = tokio::io::split(b);
 
     let mut c2s = WsFrameSniffer::new("in", entry_id.clone(), Arc::clone(&store));
-    let mut s2c = WsFrameSniffer::new("out", entry_id, store);
+    let mut s2c = WsFrameSniffer::new("out", entry_id.clone(), Arc::clone(&store));
 
     let a_to_b = async move {
         let mut buf = [0_u8; 8192];
@@ -328,6 +405,7 @@ where
             }
             c2s.feed(&buf[..n]);
             b_write.write_all(&buf[..n]).await?;
+            b_write.flush().await?;
         }
         Ok::<(), std::io::Error>(())
     };
@@ -342,11 +420,15 @@ where
             }
             s2c.feed(&buf[..n]);
             a_write.write_all(&buf[..n]).await?;
+            a_write.flush().await?;
         }
         Ok::<(), std::io::Error>(())
     };
 
     let _ = tokio::join!(a_to_b, b_to_a);
+    store.update_entry(&entry_id, |e| {
+        e.duration_ms = Some(started.elapsed().as_millis() as u64);
+    });
     Ok(())
 }
 
@@ -416,7 +498,7 @@ impl<B> TappedRequestBody<B> {
         if let Some(ref wh) = webhook {
             let label = wh.event_label.as_deref().unwrap_or("event");
             let id_suffix = wh.event_id.as_deref().map(|i| format!(" ({i})")).unwrap_or_default();
-            eprintln!("webhook [{}] {label}{id_suffix}", wh.title);
+            tracing::debug!(provider = %wh.title, label, id_suffix, "decoded inbound webhook");
         }
 
         self.store.update_entry(&self.entry_id, |entry| {
@@ -535,7 +617,7 @@ mod tests {
 
         // Huge malformed WS payload_len must not panic on integer overflow.
         let malformed = [0x82, 0x7f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff];
-        assert!(parse_one_ws_frame(&malformed, "in").is_none());
+        assert!(matches!(parse_one_ws_frame(&malformed, "in"), ParsedWsStep::NeedMore));
     }
 
     #[tokio::test]
@@ -636,5 +718,61 @@ mod tests {
             wh_entry.webhook.as_ref().unwrap().event_label.as_deref(),
             Some("charge.succeeded")
         );
+    }
+
+    #[test]
+    fn ws_sniffer_stays_aligned_after_oversized_binary_frame() {
+        let store = InspectorStore::new(10, SkipBodyLogConfig::default(), DecoderRegistry::load_default());
+        store.record_entry(TrafficEntry {
+            id: "ws-big".into(),
+            parent_entry_id: None,
+            tunnel_key: "primary".into(),
+            public_url: "https://demo.telpora.io".into(),
+            local_target: "127.0.0.1:3000".into(),
+            kind: TrafficKind::Ws,
+            method: "GET".into(),
+            path: "/ws".into(),
+            query: None,
+            status: Some(101),
+            duration_ms: None,
+            started_at_ms: now_millis(),
+            request_headers: Vec::new(),
+            request_body: None,
+            request_body_skipped: None,
+            response_headers: Vec::new(),
+            response_body: None,
+            response_body_skipped: None,
+            webhook: None,
+            ws_frames: Vec::new(),
+            sse_events: Vec::new(),
+        });
+
+        let mut sniffer = WsFrameSniffer::new("out", "ws-big".into(), Arc::clone(&store));
+
+        // 1. Construct an unmasked 300 KiB binary frame (opcode 0x2, len=127, 64-bit length)
+        let big_len: u64 = 300 * 1024;
+        let mut wire = Vec::new();
+        wire.push(0x82); // FIN + binary
+        wire.push(127); // 64-bit extended payload len
+        wire.extend_from_slice(&big_len.to_be_bytes());
+        wire.extend(std::iter::repeat_n(0xAB_u8, big_len as usize));
+
+        // 2. Immediately append a normal small text frame "after-big"
+        let msg = b"after-big";
+        wire.push(0x81); // FIN + text
+        wire.push(msg.len() as u8);
+        wire.extend_from_slice(msg);
+
+        // Feed in realistic 8 KiB chunks
+        for chunk in wire.chunks(8192) {
+            sniffer.feed(chunk);
+        }
+
+        let entry = store.get_entry("ws-big").unwrap();
+        assert_eq!(entry.ws_frames.len(), 2);
+        assert_eq!(entry.ws_frames[0].opcode, "binary");
+        assert_eq!(entry.ws_frames[0].size_bytes, big_len as usize);
+        assert_eq!(entry.ws_frames[1].opcode, "text");
+        assert_eq!(entry.ws_frames[1].preview, "after-big");
     }
 }

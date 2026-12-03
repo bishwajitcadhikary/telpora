@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use laravel::model::{create, update};
+use laravel::model::update;
 use laravel::time::ToSpan;
 
 use crate::models::{AppSetting, ReservedTcpPort, TunnelSession, Workspace, WorkspaceUsageMonthly};
@@ -111,36 +111,35 @@ pub async fn record_usage_delta(
     request_count: i64,
 ) -> laravel::Result<WorkspaceUsageMonthly> {
     let period = current_period_ym();
-    if let Some(mut existing) = WorkspaceUsageMonthly::query()
+    let now = laravel::now();
+
+    laravel::db::default_connection()?
+        .query(
+            r#"
+        INSERT INTO workspace_usage_monthly
+            (workspace_id, period_ym, bytes_in, bytes_out, request_count, cooldown_count, updated_at)
+        VALUES ($1, $2, $3, $4, $5, 0, $6)
+        ON CONFLICT (workspace_id, period_ym) DO UPDATE SET
+            bytes_in = workspace_usage_monthly.bytes_in + EXCLUDED.bytes_in,
+            bytes_out = workspace_usage_monthly.bytes_out + EXCLUDED.bytes_out,
+            request_count = workspace_usage_monthly.request_count + EXCLUDED.request_count,
+            updated_at = EXCLUDED.updated_at
+        "#,
+        )
+        .bind(workspace_id)
+        .bind(&period)
+        .bind(bytes_in.max(0))
+        .bind(bytes_out.max(0))
+        .bind(request_count.max(0))
+        .bind(now)
+        .statement()
+        .await?;
+
+    WorkspaceUsageMonthly::query()
         .filter(WorkspaceUsageMonthly::workspace_id.eq(workspace_id) & WorkspaceUsageMonthly::period_ym.eq(&period))
         .first()
         .await?
-    {
-        let next_in = existing.bytes_in.saturating_add(bytes_in);
-        let next_out = existing.bytes_out.saturating_add(bytes_out);
-        let next_reqs = existing.request_count.saturating_add(request_count);
-        update!(existing {
-            bytes_in: next_in,
-            bytes_out: next_out,
-            request_count: next_reqs,
-            updated_at: laravel::now(),
-        })
-        .await?;
-        return Ok(existing);
-    }
-
-    create!(WorkspaceUsageMonthly {
-        workspace_id,
-        period_ym: period,
-        bytes_in,
-        bytes_out,
-        request_count,
-        cooldown_count: 0,
-        quota_warned_80_at: None,
-        quota_warned_100_at: None,
-        updated_at: laravel::now(),
-    })
-    .await
+        .ok_or_else(|| laravel::Error::msg("failed to load upserted workspace_usage_monthly row"))
 }
 
 pub async fn record_cooldown(workspace_id: i64, cooldown_minutes: i32) -> laravel::Result<()> {
@@ -157,31 +156,23 @@ pub async fn record_cooldown(workspace_id: i64, cooldown_minutes: i32) -> larave
     }
 
     let period = current_period_ym();
-    if let Some(mut existing) = WorkspaceUsageMonthly::query()
-        .filter(WorkspaceUsageMonthly::workspace_id.eq(workspace_id) & WorkspaceUsageMonthly::period_ym.eq(&period))
-        .first()
-        .await?
-    {
-        let next_count = existing.cooldown_count.saturating_add(1);
-        update!(existing {
-            cooldown_count: next_count,
-            updated_at: laravel::now(),
-        })
+    let now = laravel::now();
+    laravel::db::default_connection()?
+        .query(
+            r#"
+        INSERT INTO workspace_usage_monthly
+            (workspace_id, period_ym, bytes_in, bytes_out, request_count, cooldown_count, updated_at)
+        VALUES ($1, $2, 0, 0, 0, 1, $3)
+        ON CONFLICT (workspace_id, period_ym) DO UPDATE SET
+            cooldown_count = workspace_usage_monthly.cooldown_count + 1,
+            updated_at = EXCLUDED.updated_at
+        "#,
+        )
+        .bind(workspace_id)
+        .bind(&period)
+        .bind(now)
+        .statement()
         .await?;
-    } else {
-        create!(WorkspaceUsageMonthly {
-            workspace_id,
-            period_ym: period,
-            bytes_in: 0,
-            bytes_out: 0,
-            request_count: 0,
-            cooldown_count: 1,
-            quota_warned_80_at: None,
-            quota_warned_100_at: None,
-            updated_at: laravel::now(),
-        })
-        .await?;
-    }
 
     Ok(())
 }
@@ -239,7 +230,11 @@ pub async fn allocate_free_tcp_port(region: &str) -> laravel::Result<Option<u16>
         }
     }
 
-    for candidate in min_port..=max_port {
+    // Randomize start offset within the range to minimize collisions under concurrent allocations.
+    let span = usize::from(max_port - min_port) + 1;
+    let offset = rand::Rng::random_range(&mut rand::rng(), 0..span);
+    for i in 0..span {
+        let candidate = min_port + ((offset + i) % span) as u16;
         if !used.contains(&candidate) {
             return Ok(Some(candidate));
         }

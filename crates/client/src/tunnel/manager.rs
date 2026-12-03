@@ -41,7 +41,7 @@ pub struct ManagedTunnelSnapshot {
     pub started_at_ms: u64,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum TunnelManagerEvent {
     Updated {
@@ -71,6 +71,14 @@ pub struct StartHttpTunnelRequest {
     pub subdomain: Option<String>,
     pub domain: Option<String>,
     pub region: Option<String>,
+    #[serde(default)]
+    pub control_url: Option<String>,
+    #[serde(default)]
+    pub edge_url: Option<String>,
+    #[serde(default)]
+    pub cwd: Option<String>,
+    #[serde(default)]
+    pub no_vite: bool,
     #[serde(default)]
     pub routes: Vec<(String, String)>,
     pub host_header: Option<String>,
@@ -104,6 +112,10 @@ pub struct StartTcpTunnelRequest {
     pub port: Option<u16>,
     pub region: Option<String>,
     #[serde(default)]
+    pub control_url: Option<String>,
+    #[serde(default)]
+    pub edge_url: Option<String>,
+    #[serde(default)]
     pub allow_ips: Vec<String>,
     #[serde(default)]
     pub deny_ips: Vec<String>,
@@ -117,6 +129,10 @@ pub struct StartStaticFolderRequest {
     pub domain: Option<String>,
     pub region: Option<String>,
     #[serde(default)]
+    pub control_url: Option<String>,
+    #[serde(default)]
+    pub edge_url: Option<String>,
+    #[serde(default)]
     pub spa: bool,
     #[serde(default)]
     pub dir_listing: bool,
@@ -128,6 +144,7 @@ pub struct StartStaticFolderRequest {
 struct RunningSession {
     snapshot: ManagedTunnelSnapshot,
     tunnel_keys: Vec<String>,
+    shutdown_tx: tokio::sync::watch::Sender<bool>,
     task: JoinHandle<()>,
 }
 
@@ -163,10 +180,54 @@ impl TunnelManager {
         items
     }
 
+    pub fn active_count(&self) -> usize {
+        self.sessions
+            .read()
+            .expect("tunnel sessions read lock")
+            .values()
+            .filter(|s| matches!(s.snapshot.status.as_str(), "connected" | "connecting" | "reconnecting"))
+            .count()
+    }
+
+    pub fn stop_by_query(&self, query: &str) -> Option<ManagedTunnelSnapshot> {
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let lower = trimmed.to_ascii_lowercase();
+        let target_id = {
+            let guard = self.sessions.read().expect("tunnel sessions read lock");
+            guard
+                .values()
+                .find(|s| {
+                    s.snapshot.id == trimmed
+                        || s.snapshot.id.starts_with(trimmed)
+                        || s.snapshot.name.eq_ignore_ascii_case(trimmed)
+                        || s.snapshot.public_urls.iter().any(|u| {
+                            let ul = u.to_ascii_lowercase();
+                            ul == lower || ul.contains(&format!("://{lower}.")) || ul.contains(&lower)
+                        })
+                })
+                .map(|s| s.snapshot.id.clone())
+        }?;
+        let snap = self
+            .sessions
+            .read()
+            .expect("tunnel sessions read lock")
+            .get(&target_id)
+            .map(|s| s.snapshot.clone());
+        if self.stop(&target_id) { snap } else { None }
+    }
+
     pub fn stop(&self, id: &str) -> bool {
         let removed = self.sessions.write().expect("tunnel sessions write lock").remove(id);
         if let Some(session) = removed {
-            session.task.abort();
+            let _ = session.shutdown_tx.send(true);
+            let task = session.task;
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+                task.abort();
+            });
             self.sync_inspector_and_emit();
             true
         } else {
@@ -180,7 +241,12 @@ impl TunnelManager {
             guard.drain().map(|(_, v)| v).collect()
         };
         for session in drained {
-            session.task.abort();
+            let _ = session.shutdown_tx.send(true);
+            let task = session.task;
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+                task.abort();
+            });
         }
         self.sync_inspector_and_emit();
     }
@@ -259,15 +325,44 @@ impl TunnelManager {
             },
         );
 
-        let spec = TunnelSpec::Http {
+        let custom_domain = req.domain.filter(|s| !s.trim().is_empty()).or_else(|| {
+            let trimmed = config.default_domain.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_owned())
+            }
+        });
+
+        let mut specs = vec![TunnelSpec::Http {
             tunnel_key: unique_key,
             subdomain: req.subdomain.filter(|s| !s.trim().is_empty()),
-            custom_domain: req.domain.filter(|s| !s.trim().is_empty()),
+            custom_domain,
             local_target: local_target.connect_addr(),
             path_routes: path_specs,
             policy,
             replay_inbox: req.replay_inbox,
-        };
+        }];
+
+        let mut vite_info = None;
+        if !req.no_vite
+            && let Some(ref cwd_str) = req.cwd
+            && let Some(hot) = crate::detect::vite::detect_vite_hot(std::path::Path::new(cwd_str))
+            && let Ok(vite_target) = LocalTarget::parse(&hot.local_url, true)
+        {
+            let vite_target = Arc::new(vite_target);
+            specs.push(TunnelSpec::Http {
+                tunnel_key: "vite-hmr".to_owned(),
+                subdomain: None,
+                custom_domain: None,
+                local_target: vite_target.connect_addr(),
+                path_routes: Vec::new(),
+                policy: telpora_protocol::policy::EdgePolicyConfig::default(),
+                replay_inbox: false,
+            });
+            routing.insert("vite-hmr".to_owned(), TunnelRouteTable::single(vite_target));
+            vite_info = Some(hot);
+        }
 
         let region = req
             .region
@@ -280,10 +375,12 @@ impl TunnelManager {
             req.target,
             region,
             token,
-            config.resolved_control_url(None),
-            vec![spec],
+            config.resolved_control_url(req.control_url.as_deref()),
+            req.edge_url,
+            specs,
             Arc::new(routing),
             Vec::new(),
+            vite_info,
         )
         .await
     }
@@ -321,10 +418,12 @@ impl TunnelManager {
             req.target,
             region,
             token,
-            config.resolved_control_url(None),
+            config.resolved_control_url(req.control_url.as_deref()),
+            req.edge_url,
             vec![spec],
             Arc::new(routing),
             Vec::new(),
+            None,
         )
         .await
     }
@@ -394,10 +493,12 @@ impl TunnelManager {
             req.folder_path,
             region,
             token,
-            config.resolved_control_url(None),
+            config.resolved_control_url(req.control_url.as_deref()),
+            req.edge_url,
             vec![spec],
             Arc::new(routing),
             vec![static_handle],
+            None,
         )
         .await
     }
@@ -407,9 +508,21 @@ impl TunnelManager {
         stack_name: String,
         project: ProjectConfig,
     ) -> Result<ManagedTunnelSnapshot, String> {
+        self.start_stack_with_options(stack_name, project, None, None, false)
+            .await
+    }
+
+    pub async fn start_stack_with_options(
+        self: &Arc<Self>,
+        stack_name: String,
+        project: ProjectConfig,
+        control_url_override: Option<String>,
+        edge_url_override: Option<String>,
+        no_inbox_replay: bool,
+    ) -> Result<ManagedTunnelSnapshot, String> {
         let config = GlobalConfig::load().map_err(|e| e.to_string())?;
         let token = require_token(&config)?;
-        let compiled = stack::compile_project_stack(&project, false).await?;
+        let compiled = stack::compile_project_stack(&project, no_inbox_replay).await?;
         let summary_target = format!("{} tunnel(s)", compiled.specs.len());
         self.spawn_managed_session(
             stack_name,
@@ -417,10 +530,12 @@ impl TunnelManager {
             summary_target,
             project.region,
             token,
-            config.resolved_control_url(None),
+            config.resolved_control_url(control_url_override.as_deref()),
+            edge_url_override,
             compiled.specs,
             Arc::new(compiled.routing),
             compiled.static_servers,
+            None,
         )
         .await
     }
@@ -434,16 +549,22 @@ impl TunnelManager {
         requested_region: String,
         token: String,
         control_url: String,
+        edge_url_override: Option<String>,
         specs: Vec<TunnelSpec>,
         routing: Arc<TunnelRoutingMap>,
         static_guards: Vec<crate::static_server::StaticServerHandle>,
+        vite_hot: Option<crate::detect::vite::ViteHotInfo>,
     ) -> Result<ManagedTunnelSnapshot, String> {
-        let (resolved_region, edge_ws_url) =
-            if let Some((reg, url)) = crate::regions::resolve_region_edge_url(&control_url, &requested_region).await {
-                (reg, url)
-            } else {
-                (requested_region, resolve_edge_ws_url(None, &control_url))
-            };
+        let (resolved_region, edge_ws_url) = if edge_url_override.is_none()
+            && let Some((reg, url)) = crate::regions::resolve_region_edge_url(&control_url, &requested_region).await
+        {
+            (reg, url)
+        } else {
+            (
+                requested_region.clone(),
+                resolve_edge_ws_url(edge_url_override.as_deref(), &control_url),
+            )
+        };
 
         let id = Uuid::new_v4().to_string();
         let snapshot = ManagedTunnelSnapshot {
@@ -469,29 +590,53 @@ impl TunnelManager {
         let mgr = Arc::clone(self);
         let task_id = id.clone();
         let task_name = name.clone();
+        let req_region_for_task = requested_region;
+        let control_url_for_task = control_url;
+        let has_explicit_edge = edge_url_override.is_some();
+        let ready = Arc::new(tokio::sync::Notify::new());
+        let ready_for_task = Arc::clone(&ready);
+        let (shutdown_tx, mut shutdown_rx) = tokio::sync::watch::channel(false);
         let task = tokio::spawn(async move {
+            ready_for_task.notified().await;
             let _keep_static_alive = static_guards;
             let mut resume_token: Option<String> = None;
+            let mut current_edge_ws_url = edge_ws_url;
             let mut attempt: u32 = 0;
 
             loop {
+                if *shutdown_rx.borrow() {
+                    break;
+                }
                 attempt += 1;
                 if attempt > 1 {
                     mgr.update_snapshot(&task_id, |s| s.status = "reconnecting".to_owned());
+                    // Re-probe healthy regions on reconnect so drained/failed edge nodes fail over cleanly.
+                    if !has_explicit_edge
+                        && let Some((reg, url)) =
+                            crate::regions::resolve_region_edge_url(&control_url_for_task, &req_region_for_task).await
+                    {
+                        current_edge_ws_url = url;
+                        mgr.update_snapshot(&task_id, |s| s.region = reg);
+                    }
                 }
 
                 match run_single_session(
                     &mgr,
                     &task_id,
                     &task_name,
-                    &edge_ws_url,
+                    &current_edge_ws_url,
                     &token,
                     &specs,
                     Arc::clone(&routing),
                     resume_token.clone(),
+                    vite_hot.as_ref(),
+                    &mut shutdown_rx,
                 )
                 .await
                 {
+                    Ok(SessionExit::GracefulStop) => {
+                        break;
+                    }
                     Ok(SessionExit::Reconnect { next_resume }) => {
                         resume_token = next_resume;
                         attempt = 0;
@@ -521,8 +666,27 @@ impl TunnelManager {
                     }
                 }
 
-                let delay_secs = (1_u64 << attempt.min(5)).min(30);
-                tokio::time::sleep(Duration::from_secs(delay_secs)).await;
+                if *shutdown_rx.borrow() {
+                    break;
+                }
+
+                let base_secs = match attempt {
+                    0..=1 => 1_u64,
+                    2 => 2,
+                    3 => 4,
+                    4 => 8,
+                    _ => 15,
+                };
+                let jitter_ms = rand::Rng::random_range(&mut rand::rng(), 0..500_u64);
+                let backoff = Duration::from_secs(base_secs) + Duration::from_millis(jitter_ms);
+                tokio::select! {
+                    _ = tokio::time::sleep(backoff) => {}
+                    _ = shutdown_rx.changed() => {
+                        if *shutdown_rx.borrow() {
+                            break;
+                        }
+                    }
+                }
             }
         });
 
@@ -531,9 +695,11 @@ impl TunnelManager {
             RunningSession {
                 snapshot: snapshot.clone(),
                 tunnel_keys,
+                shutdown_tx,
                 task,
             },
         );
+        ready.notify_one();
         self.sync_inspector_and_emit();
         Ok(snapshot)
     }
@@ -588,6 +754,7 @@ impl TunnelManager {
 enum SessionExit {
     Reconnect { next_resume: Option<String> },
     Stop { reason: String },
+    GracefulStop,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -600,18 +767,21 @@ async fn run_single_session(
     specs: &[TunnelSpec],
     routing: Arc<TunnelRoutingMap>,
     resume_token: Option<String>,
+    vite_hot: Option<&crate::detect::vite::ViteHotInfo>,
+    shutdown_rx: &mut tokio::sync::watch::Receiver<bool>,
 ) -> Result<SessionExit, String> {
     let ws_req = session::build_ws_connect_request(edge_ws_url, token)?;
 
-    let (ws_stream, _) = connect_async(ws_req)
+    let (ws_stream, _) = tokio::time::timeout(Duration::from_secs(10), connect_async(ws_req))
         .await
+        .map_err(|_| "Edge connection timed out (10s).".to_owned())?
         .map_err(|e| format!("Edge connection failed: {e}"))?;
     let ws_io = WsByteStream::new(session::TungsteniteAdapter::new(ws_stream));
     let (mux, mut inbound) = spawn_mux(ws_io, yamux::Mode::Client);
 
-    let mut control = mux
-        .open_stream()
+    let mut control = tokio::time::timeout(Duration::from_secs(10), mux.open_stream())
         .await
+        .map_err(|_| "Timed out opening control stream.".to_owned())?
         .map_err(|e| format!("Failed opening control stream: {e}"))?;
 
     let hello = ControlRequest::Hello {
@@ -624,11 +794,12 @@ async fn run_single_session(
         .await
         .map_err(|e| format!("Failed sending Hello: {e}"))?;
 
-    let first_event: ControlEvent = read_control_frame(&mut control)
+    let first_event: ControlEvent = tokio::time::timeout(Duration::from_secs(15), read_control_frame(&mut control))
         .await
+        .map_err(|_| "Edge handshake timed out (15s).".to_owned())?
         .map_err(|e| format!("Failed reading handshake response: {e}"))?;
 
-    let (public_urls_map, next_resume) = match first_event {
+    let (public_urls_map, next_resume, _vite_guard) = match first_event {
         ControlEvent::Welcome {
             tunnels,
             resume_token,
@@ -637,11 +808,20 @@ async fn run_single_session(
         } => {
             let mut url_map = HashMap::new();
             let mut display_urls = Vec::new();
+            let mut vite_guard = None;
             for t in tunnels {
                 match t {
                     AssignedTunnel::Http {
                         tunnel_key, public_url, ..
                     } => {
+                        if tunnel_key == "vite-hmr"
+                            && let Some(hot) = vite_hot
+                            && let Ok(original) = std::fs::read_to_string(&hot.path)
+                            && let Ok(guard) = crate::detect::vite::ViteHotGuard::rewrite(hot.path.clone(), &public_url)
+                        {
+                            let _ = crate::daemon::store::record_vite_hot_journal(&hot.path, &original);
+                            vite_guard = Some((hot.path.clone(), guard));
+                        }
                         display_urls.push(public_url.clone());
                         url_map.insert(tunnel_key, public_url);
                     }
@@ -661,7 +841,7 @@ async fn run_single_session(
                 s.motd = motd;
                 s.last_error = None;
             });
-            (Arc::new(url_map), Some(resume_token))
+            (Arc::new(url_map), Some(resume_token), vite_guard)
         }
         ControlEvent::Rejected { message, .. } => {
             return Ok(SessionExit::Stop { reason: message });
@@ -703,12 +883,37 @@ async fn run_single_session(
         }
     });
 
-    let mut ping_interval = tokio::time::interval(Duration::from_secs(20));
+    let mut ping_interval = tokio::time::interval(Duration::from_secs(15));
+    ping_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     ping_interval.tick().await;
+    let mut last_pong = tokio::time::Instant::now();
+    let mut last_wall = std::time::SystemTime::now();
 
     let exit = loop {
         tokio::select! {
+            _ = shutdown_rx.changed() => {
+                if *shutdown_rx.borrow() {
+                    let _ = tokio::time::timeout(
+                        Duration::from_millis(500),
+                        write_control_frame(
+                            &mut control_write,
+                            &ControlRequest::GracefulClose {
+                                reason: "client_graceful_close".to_owned(),
+                            },
+                        ),
+                    ).await;
+                    break SessionExit::GracefulStop;
+                }
+            }
             _ = ping_interval.tick() => {
+                // Detect laptop sleep/wake via wall-clock jump (>20s beyond 15s tick) or missed Pong (>35s).
+                let wall_now = std::time::SystemTime::now();
+                let wall_elapsed = wall_now.duration_since(last_wall).unwrap_or_default();
+                last_wall = wall_now;
+                if wall_elapsed > Duration::from_secs(30) || last_pong.elapsed() > Duration::from_secs(35) {
+                    tracing::info!(id, "dead peer or system wake detected; triggering fast reconnect");
+                    break SessionExit::Reconnect { next_resume: next_resume.clone() };
+                }
                 let ts_millis = crate::inspector::store::now_millis();
                 if write_control_frame(&mut control_write, &ControlRequest::Ping { ts_millis }).await.is_err() {
                     break SessionExit::Reconnect { next_resume: next_resume.clone() };
@@ -716,7 +921,9 @@ async fn run_single_session(
             }
             ev = ev_rx.recv() => {
                 match ev {
-                    Some(Ok(ControlEvent::Pong { .. })) => {}
+                    Some(Ok(ControlEvent::Pong { .. })) => {
+                        last_pong = tokio::time::Instant::now();
+                    }
                     Some(Ok(ControlEvent::InboxReplayStarting { tunnel_key, queued_count })) => {
                         let _ = mgr.events_tx.send(TunnelManagerEvent::InboxReplaying {
                             id: id.to_owned(),
@@ -731,7 +938,9 @@ async fn run_single_session(
                             break SessionExit::Stop { reason: message };
                         }
                     }
-                    Some(Ok(_)) => {}
+                    Some(Ok(_)) => {
+                        last_pong = tokio::time::Instant::now();
+                    }
                     Some(Err(_)) | None => {
                         let _ = name;
                         break SessionExit::Reconnect { next_resume: next_resume.clone() };
@@ -743,6 +952,10 @@ async fn run_single_session(
 
     reader_task.abort();
     inbound_task.abort();
+    if let Some((hot_path, guard)) = _vite_guard {
+        drop(guard);
+        let _ = crate::daemon::store::clear_vite_hot_journal(&hot_path);
+    }
     mux.close().await;
     Ok(exit)
 }

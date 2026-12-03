@@ -5,6 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use laravel::crypt;
 use laravel::model::update;
 use rand::Rng;
+use subtle::ConstantTimeEq;
 use totp_rs::{Algorithm, Secret, TOTP};
 
 use crate::actions::tokens;
@@ -136,11 +137,14 @@ async fn verify_totp_code_with_replay_guard(user_id: i64, totp: &TOTP, code: &st
         .unwrap_or_default()
         .as_secs();
 
-    // Check current step and +/- 1 skew step to identify exact matched time step for replay prevention.
+    // Check current step and +/- 1 skew step using constant-time equality to prevent timing leaks.
     let current_step = now / 30;
     let matched_step = [current_step, current_step.saturating_sub(1), current_step + 1]
         .into_iter()
-        .find(|&step| totp.generate(step * 30) == code);
+        .find(|&step| {
+            let expected = totp.generate(step * 30);
+            expected.len() == code.len() && bool::from(expected.as_bytes().ct_eq(code.as_bytes()))
+        });
 
     let Some(step) = matched_step else {
         return false;

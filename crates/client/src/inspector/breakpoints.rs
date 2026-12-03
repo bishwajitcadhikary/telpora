@@ -72,6 +72,11 @@ impl BreakpointRegistry {
         self.rules.read().expect("breakpoint rules read lock").clone()
     }
 
+    pub fn replace_rules(&self, new_rules: Vec<BreakpointRule>) {
+        let mut rules = self.rules.write().expect("breakpoint rules write lock");
+        *rules = new_rules;
+    }
+
     pub fn upsert_rule(&self, mut rule: BreakpointRule) -> BreakpointRule {
         if rule.id.trim().is_empty() {
             rule.id = Uuid::new_v4().to_string();

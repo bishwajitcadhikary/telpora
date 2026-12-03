@@ -98,6 +98,15 @@ impl ControlPlaneApi {
         self.send_json(reqwest::Method::GET, "/api/v1/usage", None).await
     }
 
+    pub async fn list_tunnels(&self) -> Result<Value, String> {
+        self.send_json(reqwest::Method::GET, "/api/v1/tunnels", None).await
+    }
+
+    pub async fn disconnect_tunnel(&self, id: &str) -> Result<Value, String> {
+        self.send_json(reqwest::Method::DELETE, &format!("/api/v1/tunnels/{id}"), None)
+            .await
+    }
+
     pub async fn client_latest(&self) -> Result<ClientLatestInfo, String> {
         let val = self
             .send_json(reqwest::Method::GET, "/api/v1/client/latest", None)

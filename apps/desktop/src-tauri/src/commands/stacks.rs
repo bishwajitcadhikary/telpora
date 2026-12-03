@@ -68,10 +68,10 @@ pub async fn stack_start(
     name: String,
     config: ProjectConfig,
 ) -> Result<ManagedTunnelSnapshot, String> {
-    state.tunnels.start_stack(name, config).await
+    state.tunnels_start_stack(name, config).await
 }
 
 #[tauri::command]
 pub async fn stack_stop(state: State<'_, AppState>, id: String) -> Result<bool, String> {
-    Ok(state.tunnels.stop(&id))
+    state.tunnels_stop(&id).await
 }

@@ -227,6 +227,13 @@ pub async fn accept_invitation(raw_token: &str, user: &User) -> laravel::Result<
         return Ok(Err("Invitation is invalid, expired, or already accepted.".to_owned()));
     };
 
+    if !user.email.trim().eq_ignore_ascii_case(invitation.email.trim()) {
+        return Ok(Err(
+            "This invitation was sent to a different email address. Sign in with the invited account to accept."
+                .to_owned(),
+        ));
+    }
+
     let existing = WorkspaceMember::query()
         .filter(WorkspaceMember::workspace_id.eq(invitation.workspace_id) & WorkspaceMember::user_id.eq(user.id))
         .first()

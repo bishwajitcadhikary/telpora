@@ -6,11 +6,11 @@ use laravel::time::ToSpan;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::actions::{alerts, audit, domains, resources, tokens, webhook_inbox};
+use crate::actions::{alerts, audit, domains, edge_commands, resources, tokens, webhook_inbox};
 use crate::config::Telpora;
 use crate::http::handlers::api::auth::{authenticate_bearer, require_scope};
 use crate::models::{
-    AlertChannel, ApiToken, ApiTokenPolicy, CustomDomain, ReservedSubdomain, ReservedTcpPort,
+    AlertChannel, ApiToken, ApiTokenPolicy, CustomDomain, ReservedSubdomain, ReservedTcpPort, TunnelSession,
     VALID_ALERT_CHANNEL_TYPES, VALID_ALERT_EVENTS, VALID_SCOPES, WebhookInboxDelivery,
 };
 
@@ -20,6 +20,31 @@ fn not_found_response() -> Response {
         Json(json!({ "error": "not_found", "message": "Not found." })),
     )
         .into_response()
+}
+
+fn forbidden_response(message: impl Into<String>) -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        Json(json!({ "error": "forbidden", "message": message.into() })),
+    )
+        .into_response()
+}
+
+async fn is_workspace_manager(
+    user: &crate::models::User,
+    workspace: &crate::models::Workspace,
+) -> laravel::Result<bool> {
+    if user.is_admin() || workspace.owner_id == user.id {
+        return Ok(true);
+    }
+    let member = crate::models::WorkspaceMember::query()
+        .filter(
+            crate::models::WorkspaceMember::workspace_id.eq(workspace.id)
+                & crate::models::WorkspaceMember::user_id.eq(user.id),
+        )
+        .first()
+        .await?;
+    Ok(member.is_some_and(|m| m.role == "owner" || m.role == "admin"))
 }
 
 fn unprocessable(message: impl Into<String>) -> Response {
@@ -102,6 +127,14 @@ pub async fn create_subdomain(headers: HeaderMap, Json(raw): Json<Value>) -> lar
         Ok(c) => c,
         Err(resp) => return Ok(resp),
     };
+    if let Some(resp) = require_scope(&ctx.token, "tunnel:http") {
+        return Ok(resp);
+    }
+    if !is_workspace_manager(&ctx.user, &ctx.workspace).await? {
+        return Ok(forbidden_response(
+            "Only workspace owners or admins can reserve subdomains.",
+        ));
+    }
     let payload: CreateSubdomainPayload = match serde_json::from_value(raw) {
         Ok(p) => p,
         Err(e) => return Ok(unprocessable(format!("Invalid payload: {e}"))),
@@ -130,6 +163,14 @@ pub async fn toggle_subdomain_inbox(
         Ok(c) => c,
         Err(resp) => return Ok(resp),
     };
+    if let Some(resp) = require_scope(&ctx.token, "inbox:replay") {
+        return Ok(resp);
+    }
+    if !is_workspace_manager(&ctx.user, &ctx.workspace).await? {
+        return Ok(forbidden_response(
+            "Only workspace owners or admins can configure webhook inbox.",
+        ));
+    }
     let payload: ToggleInboxPayload = match serde_json::from_value(raw) {
         Ok(p) => p,
         Err(e) => return Ok(unprocessable(format!("Invalid payload: {e}"))),
@@ -155,6 +196,14 @@ pub async fn delete_subdomain(headers: HeaderMap, reserved_subdomain: ReservedSu
         Ok(c) => c,
         Err(resp) => return Ok(resp),
     };
+    if let Some(resp) = require_scope(&ctx.token, "tunnel:http") {
+        return Ok(resp);
+    }
+    if !is_workspace_manager(&ctx.user, &ctx.workspace).await? {
+        return Ok(forbidden_response(
+            "Only workspace owners or admins can release subdomains.",
+        ));
+    }
 
     match resources::delete_subdomain(ctx.workspace.id, ctx.user.id, reserved_subdomain, "desktop_api").await? {
         Ok(_) => Ok(StatusCode::NO_CONTENT.into_response()),
@@ -203,6 +252,14 @@ pub async fn create_domain(headers: HeaderMap, Json(raw): Json<Value>) -> larave
         Ok(c) => c,
         Err(resp) => return Ok(resp),
     };
+    if let Some(resp) = require_scope(&ctx.token, "tunnel:http") {
+        return Ok(resp);
+    }
+    if !is_workspace_manager(&ctx.user, &ctx.workspace).await? {
+        return Ok(forbidden_response(
+            "Only workspace owners or admins can add custom domains.",
+        ));
+    }
     let payload: CreateDomainPayload = match serde_json::from_value(raw) {
         Ok(p) => p,
         Err(e) => return Ok(unprocessable(format!("Invalid payload: {e}"))),
@@ -225,6 +282,14 @@ pub async fn update_domain(
         Ok(c) => c,
         Err(resp) => return Ok(resp),
     };
+    if let Some(resp) = require_scope(&ctx.token, "tunnel:http") {
+        return Ok(resp);
+    }
+    if !is_workspace_manager(&ctx.user, &ctx.workspace).await? {
+        return Ok(forbidden_response(
+            "Only workspace owners or admins can update custom domains.",
+        ));
+    }
     let payload: UpdateDomainPayload = match serde_json::from_value(raw) {
         Ok(p) => p,
         Err(e) => return Ok(unprocessable(format!("Invalid payload: {e}"))),
@@ -261,6 +326,14 @@ pub async fn delete_domain(headers: HeaderMap, custom_domain: CustomDomain) -> l
         Ok(c) => c,
         Err(resp) => return Ok(resp),
     };
+    if let Some(resp) = require_scope(&ctx.token, "tunnel:http") {
+        return Ok(resp);
+    }
+    if !is_workspace_manager(&ctx.user, &ctx.workspace).await? {
+        return Ok(forbidden_response(
+            "Only workspace owners or admins can remove custom domains.",
+        ));
+    }
     if custom_domain.workspace_id != ctx.workspace.id {
         return Ok(not_found_response());
     }
@@ -613,13 +686,34 @@ pub async fn create_token(headers: HeaderMap, Json(raw): Json<Value>) -> laravel
                 .into_response());
         }
     }
+    // Prevent subdomain restriction escape: if caller token is locked to specific subdomains,
+    // child tokens MUST remain within that exact subset.
+    let caller_allowed = ctx.token.allowed_subdomains_list().unwrap_or_default();
+    let effective_allowed_subdomains = if !caller_allowed.is_empty() {
+        match allowed_subdomains {
+            None => Some(caller_allowed),
+            Some(ref list) if list.is_empty() => Some(caller_allowed),
+            Some(list) => {
+                for sub in &list {
+                    if !caller_allowed.iter().any(|a| a.eq_ignore_ascii_case(sub)) {
+                        return Ok(forbidden_response(format!(
+                            "Cannot grant access to subdomain `{sub}` outside the authenticating token's allowed_subdomains."
+                        )));
+                    }
+                }
+                Some(list)
+            }
+        }
+    } else {
+        allowed_subdomains
+    };
 
     let minted = tokens::issue(
         &ctx.workspace,
         &ctx.user,
         clean_name,
         &requested_scopes,
-        allowed_subdomains,
+        effective_allowed_subdomains,
         expires_at,
     )
     .await?;
@@ -741,10 +835,21 @@ pub async fn create_alert(headers: HeaderMap, Json(raw): Json<Value>) -> laravel
         Ok(c) => c,
         Err(resp) => return Ok(resp),
     };
+    if !is_workspace_manager(&ctx.user, &ctx.workspace).await? {
+        return Ok(forbidden_response(
+            "Only workspace owners or admins can manage alert channels.",
+        ));
+    }
     let payload: CreateAlertPayload = match serde_json::from_value(raw) {
         Ok(p) => p,
         Err(e) => return Ok(unprocessable(format!("Invalid payload: {e}"))),
     };
+    if let Some(ref url) = payload.webhook_url
+        && !url.trim().is_empty()
+        && let Err(msg) = alerts::validate_and_resolve_webhook_url(url).await
+    {
+        return Ok(unprocessable(msg));
+    }
 
     match resources::create_alert_channel(
         &ctx.workspace,
@@ -776,6 +881,11 @@ pub async fn toggle_alert(
     };
     if alert_channel.workspace_id != ctx.workspace.id {
         return Ok(not_found_response());
+    }
+    if !is_workspace_manager(&ctx.user, &ctx.workspace).await? {
+        return Ok(forbidden_response(
+            "Only workspace owners or admins can manage alert channels.",
+        ));
     }
     let payload: ToggleAlertPayload = match serde_json::from_value(raw) {
         Ok(p) => p,
@@ -822,6 +932,96 @@ pub async fn delete_alert(headers: HeaderMap, alert_channel: AlertChannel) -> la
     if alert_channel.workspace_id != ctx.workspace.id {
         return Ok(not_found_response());
     }
+    if !is_workspace_manager(&ctx.user, &ctx.workspace).await? {
+        return Ok(forbidden_response(
+            "Only workspace owners or admins can delete alert channels.",
+        ));
+    }
     alert_channel.delete().await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+// ---------------------------------------------------------------------------
+// Active Tunnel Sessions (CLI & Cloud Sync)
+// ---------------------------------------------------------------------------
+
+pub async fn list_tunnels(headers: HeaderMap) -> laravel::Result<Response> {
+    let ctx = match authenticate_bearer(&headers).await? {
+        Ok(c) => c,
+        Err(resp) => return Ok(resp),
+    };
+
+    let sessions = TunnelSession::query()
+        .filter(TunnelSession::workspace_id.eq(ctx.workspace.id) & TunnelSession::disconnected_at.is_null())
+        .order_by(TunnelSession::connected_at.desc())
+        .limit(50)
+        .get()
+        .await?;
+
+    let telpora = Telpora::current();
+    let use_https = !telpora.tunnel_domain.ends_with(".localhost")
+        && telpora.tunnel_domain != "localhost"
+        && !telpora.tunnel_domain.starts_with("127.0.0.1");
+    let scheme = if use_https { "https" } else { "http" };
+    let port_suffix = if use_https {
+        String::new()
+    } else {
+        format!(":{}", telpora.edge_addr.rsplit(':').next().unwrap_or("8080"))
+    };
+
+    let items: Vec<Value> = sessions
+        .into_iter()
+        .map(|s| {
+            let public_url = if s.protocol == "tcp" {
+                s.tcp_port
+                    .map(|p| format!("tcp://{}:{p}", telpora.tunnel_domain))
+                    .unwrap_or_default()
+            } else if let Some(sub) = &s.subdomain {
+                format!("{scheme}://{sub}.{}{port_suffix}", telpora.tunnel_domain)
+            } else {
+                String::new()
+            };
+            json!({
+                "id": s.id.to_string(),
+                "protocol": s.protocol,
+                "region": s.region,
+                "edge_node_id": s.edge_node_id,
+                "subdomain": s.subdomain,
+                "tcp_port": s.tcp_port,
+                "public_url": public_url,
+                "local_target": s.local_target,
+                "client_version": s.client_version,
+                "request_count": s.request_count,
+                "bytes_in": s.bytes_in,
+                "bytes_out": s.bytes_out,
+                "connected_at": s.connected_at,
+            })
+        })
+        .collect();
+
+    Ok((StatusCode::OK, Json(json!({ "tunnels": items }))).into_response())
+}
+
+pub async fn disconnect_tunnel(headers: HeaderMap, mut tunnel_session: TunnelSession) -> laravel::Result<Response> {
+    let ctx = match authenticate_bearer(&headers).await? {
+        Ok(c) => c,
+        Err(resp) => return Ok(resp),
+    };
+    if tunnel_session.workspace_id != ctx.workspace.id {
+        return Ok(not_found_response());
+    }
+
+    let reason = "Disconnected from Telpora Desktop";
+    edge_commands::publish_force_disconnect(&tunnel_session.edge_node_id, &tunnel_session.id.to_string(), reason)
+        .await?;
+
+    if tunnel_session.is_active() {
+        update!(tunnel_session {
+            disconnected_at: Some(laravel::now()),
+            disconnect_reason: Some(reason.to_owned()),
+        })
+        .await?;
+    }
+
     Ok(StatusCode::NO_CONTENT.into_response())
 }

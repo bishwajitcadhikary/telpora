@@ -5,8 +5,8 @@ use telpora_client::api_client::{ClientLatestInfo, ControlPlaneApi};
 use telpora_client::cli_installer::{CliInstallStatus, check_cli_status, install_bundled_cli, uninstall_bundled_cli};
 use telpora_client::config::{DesktopPreferences, GlobalConfig, mask_token};
 use telpora_client::decoders::{
-    DecodedWebhook, DecoderRegistry, DecoderSummary, delete_custom_decoder, list_decoder_summaries,
-    save_custom_decoder, test_decoder_toml,
+    DecodedWebhook, DecoderSummary, delete_custom_decoder, list_decoder_summaries, save_custom_decoder,
+    test_decoder_toml,
 };
 
 use crate::state::AppState;
@@ -90,7 +90,8 @@ pub async fn settings_save(
     }
     if let Some(desktop) = update.desktop {
         let want_autostart = desktop.launch_at_login;
-        cfg.desktop = desktop;
+        cfg.desktop = desktop.clone();
+        state.update_desktop_prefs(desktop);
         let autolaunch = app.autolaunch();
         if want_autostart {
             let _ = autolaunch.enable();
@@ -140,7 +141,7 @@ pub async fn decoders_save(
     raw_toml: String,
 ) -> Result<DecoderSummary, String> {
     let saved = save_custom_decoder(&file_stem, &raw_toml)?;
-    state.inspector.reload_decoders(DecoderRegistry::load_default());
+    let _ = state.decoders_reload().await;
     Ok(saved)
 }
 
@@ -148,7 +149,7 @@ pub async fn decoders_save(
 pub async fn decoders_delete(state: State<'_, AppState>, id: String) -> Result<bool, String> {
     let removed = delete_custom_decoder(&id)?;
     if removed {
-        state.inspector.reload_decoders(DecoderRegistry::load_default());
+        let _ = state.decoders_reload().await;
     }
     Ok(removed)
 }
@@ -163,7 +164,7 @@ pub async fn decoders_test(
     body: Option<String>,
 ) -> Result<Option<DecodedWebhook>, String> {
     if let Some(eid) = entry_id
-        && let Some(entry) = state.inspector.get_entry(&eid)
+        && let Ok(Some(entry)) = state.inspector_get(&eid).await
     {
         return test_decoder_toml(
             &raw_toml,

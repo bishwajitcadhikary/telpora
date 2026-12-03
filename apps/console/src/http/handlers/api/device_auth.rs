@@ -1,5 +1,5 @@
 use laravel::crypt;
-use laravel::model::{create, update};
+use laravel::model::create;
 use laravel::prelude::*;
 use laravel::time::ToSpan;
 use serde_json::json;
@@ -63,7 +63,7 @@ pub async fn create_code(Valid(form): Valid<CreateDeviceCodeInput>) -> laravel::
 
 pub async fn poll(Valid(form): Valid<PollDeviceCodeInput>) -> laravel::Result<Response> {
     let hash = tokens::hash_secret(form.device_code.trim());
-    let Some(mut device) = DeviceCode::query()
+    let Some(device) = DeviceCode::query()
         .filter(DeviceCode::device_code_hash.eq(&hash))
         .first()
         .await?
@@ -87,13 +87,20 @@ pub async fn poll(Valid(form): Valid<PollDeviceCodeInput>) -> laravel::Result<Re
         return Ok((StatusCode::BAD_REQUEST, Json(json!({ "error": "expired_token" }))).into_response());
     };
 
-    let access_token = crypt::decrypt_string(&encrypted)?;
+    // Atomically claim the device code so concurrent polls cannot both receive the plaintext token.
+    let claimed = laravel::db::default_connection()?
+        .query(
+            "UPDATE device_codes SET issued_token_plain_encrypted = NULL, consumed_at = $1 WHERE id = $2 AND consumed_at IS NULL",
+        )
+        .bind(laravel::now())
+        .bind(device.id)
+        .update()
+        .await?;
+    if claimed == 0 {
+        return Ok((StatusCode::BAD_REQUEST, Json(json!({ "error": "expired_token" }))).into_response());
+    }
 
-    update!(device {
-        issued_token_plain_encrypted: None::<String>,
-        consumed_at: Some(laravel::now()),
-    })
-    .await?;
+    let access_token = crypt::decrypt_string(&encrypted)?;
 
     Ok((
         StatusCode::OK,

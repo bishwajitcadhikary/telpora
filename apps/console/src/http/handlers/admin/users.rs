@@ -94,7 +94,8 @@ pub async fn suspend(
     })
     .await?;
 
-    // Immediately broadcast SuspendWorkspace to disconnect all live tunnels for owned workspaces.
+    // Immediately broadcast SuspendWorkspace for owned workspaces AND disconnect any tunnels
+    // opened by this user in team workspaces, plus purge their active web sessions.
     let owned_workspaces = Workspace::query()
         .filter(Workspace::owner_id.eq(target_id))
         .get()
@@ -112,6 +113,32 @@ pub async fn suspend(
             })
             .await?;
         }
+    }
+
+    let user_sessions = TunnelSession::query()
+        .filter(TunnelSession::user_id.eq(Some(target_id)) & TunnelSession::disconnected_at.is_null())
+        .get()
+        .await?;
+    for mut sess in user_sessions {
+        let _ = edge_commands::publish_force_disconnect(
+            &sess.edge_node_id,
+            &sess.id.to_string(),
+            "Account suspended by administrator.",
+        )
+        .await;
+        update!(sess {
+            disconnected_at: Some(laravel::now()),
+            disconnect_reason: Some("account_suspended".to_owned()),
+        })
+        .await?;
+    }
+
+    if let Ok(conn) = laravel::db::default_connection() {
+        let _ = conn
+            .query("DELETE FROM sessions WHERE user_id = $1")
+            .bind(target_id)
+            .delete()
+            .await;
     }
 
     audit::record(

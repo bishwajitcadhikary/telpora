@@ -34,9 +34,9 @@ pub async fn auth_poll_device_flow(
         .unwrap_or_else(|| cfg.resolved_control_url(None));
     let poll = poll_device_flow_once(&url, &device_code).await;
     if let DeviceFlowPollState::Approved { ref access_token } = poll {
-        cfg.auth_token = access_token.clone();
         cfg.control_url = url;
-        cfg.save().map_err(|e| format!("Failed saving token: {e}"))?;
+        cfg.store_token(access_token)
+            .map_err(|e| format!("Failed saving token: {e}"))?;
     }
     Ok(poll)
 }
@@ -57,15 +57,15 @@ pub async fn auth_set_token(
     }
     let api = telpora_client::api_client::ControlPlaneApi::new(cfg.resolved_control_url(None), trimmed.clone());
     let whoami = api.whoami().await?;
-    cfg.auth_token = trimmed;
-    cfg.save().map_err(|e| format!("Failed saving credentials: {e}"))?;
+    cfg.store_token(&trimmed)
+        .map_err(|e| format!("Failed saving credentials: {e}"))?;
     Ok(whoami)
 }
 
 #[tauri::command]
 pub async fn auth_logout(state: State<'_, AppState>) -> Result<(), String> {
-    state.tunnels.stop_all();
+    let _ = state.tunnels_stop_all().await;
     let mut cfg = state.load_config()?;
-    cfg.auth_token.clear();
-    cfg.save().map_err(|e| format!("Failed clearing credentials: {e}"))
+    cfg.clear_token()
+        .map_err(|e| format!("Failed clearing credentials: {e}"))
 }

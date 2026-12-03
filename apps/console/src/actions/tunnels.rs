@@ -165,6 +165,7 @@ pub async fn authenticate_session(request: AuthSessionRequest) -> Result<Session
     let mut assigned = Vec::with_capacity(request.tunnels.len());
     let mut inbox_replays: Vec<(String, u32)> = Vec::new();
     let mut primary_session_id = resumed_existing_id.map(|id| id.to_string());
+    let mut created_session_ids: Vec<Uuid> = Vec::new();
 
     for spec in &request.tunnels {
         match spec {
@@ -342,6 +343,7 @@ pub async fn authenticate_session(request: AuthSessionRequest) -> Result<Session
                     .await
                     .map_err(|err| internal_reject(format!("Failed to record tunnel session: {err}")))?;
 
+                    created_session_ids.push(session_uuid);
                     if primary_session_id.is_none() {
                         primary_session_id = Some(session_uuid.to_string());
                     }
@@ -511,6 +513,7 @@ pub async fn authenticate_session(request: AuthSessionRequest) -> Result<Session
                     .await
                     .map_err(|err| internal_reject(format!("Failed to record TCP tunnel session: {err}")))?;
 
+                    created_session_ids.push(session_uuid);
                     if primary_session_id.is_none() {
                         primary_session_id = Some(session_uuid.to_string());
                     }
@@ -528,6 +531,26 @@ pub async fn authenticate_session(request: AuthSessionRequest) -> Result<Session
 
     let session_id =
         primary_session_id.ok_or_else(|| internal_reject("No tunnel session could be created.".to_owned()))?;
+
+    // Link sibling session IDs onto the primary session so multi-tunnel disconnect closes all N rows cleanly.
+    if created_session_ids.len() > 1
+        && let Ok(primary_uuid) = Uuid::parse_str(&session_id)
+        && let Ok(Some(mut primary_row)) = TunnelSession::find(primary_uuid).await
+    {
+        let siblings: Vec<String> = created_session_ids
+            .iter()
+            .filter(|id| **id != primary_uuid)
+            .map(ToString::to_string)
+            .collect();
+        let mut summary = primary_row.policy_summary.clone();
+        if let Some(obj) = summary.as_object_mut() {
+            obj.insert("sibling_session_ids".to_owned(), serde_json::json!(siblings));
+            let _ = update!(primary_row {
+                policy_summary: summary
+            })
+            .await;
+        }
+    }
 
     let grace_hold_seconds = AppSetting::find("grace_hold_seconds".to_owned())
         .await
@@ -570,6 +593,17 @@ pub async fn report_session_closed(report: SessionDisconnectReport) -> laravel::
     let request_count = session.request_count.saturating_add(delta_reqs);
     let reason = report.reason.clone();
 
+    let sibling_ids: Vec<Uuid> = session
+        .policy_summary
+        .get("sibling_session_ids")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| item.as_str().and_then(|s| Uuid::parse_str(s).ok()))
+                .collect()
+        })
+        .unwrap_or_default();
+
     update!(session {
         bytes_in,
         bytes_out,
@@ -578,6 +612,18 @@ pub async fn report_session_closed(report: SessionDisconnectReport) -> laravel::
         disconnect_reason: Some(reason.clone()),
     })
     .await?;
+
+    for sib_id in sibling_ids {
+        if let Ok(Some(mut sib)) = TunnelSession::find(sib_id).await
+            && sib.is_active()
+        {
+            let _ = update!(sib {
+                disconnected_at: Some(laravel::now()),
+                disconnect_reason: Some(reason.clone()),
+            })
+            .await;
+        }
+    }
 
     if delta_in > 0 || delta_out > 0 || delta_reqs > 0 {
         let _ = quotas::record_usage_delta(workspace_id, delta_in, delta_out, delta_reqs).await?;
@@ -593,7 +639,11 @@ pub async fn report_session_closed(report: SessionDisconnectReport) -> laravel::
         }
     }
 
-    if reason != "client_graceful_close" {
+    let is_expected_close = matches!(
+        reason.as_str(),
+        "client_graceful_close" | "client_shutdown" | "client_closed" | "edge_draining"
+    );
+    if !is_expected_close {
         let _ = alerts::trigger_workspace_event(
             workspace_id,
             "tunnel.disconnected",
@@ -610,6 +660,71 @@ pub async fn report_session_closed(report: SessionDisconnectReport) -> laravel::
     }
 
     Ok(())
+}
+
+/// Closes active DB `tunnel_sessions` rows whose `edge_node_id` is no longer heartbeating in Redis
+/// (e.g. after an ungraceful `SIGKILL` / host crash on an edge node).
+pub async fn reap_stale_sessions() -> laravel::Result<u64> {
+    let Ok(redis_url) = std::env::var("REDIS_URL") else {
+        return Ok(0);
+    };
+    if redis_url.trim().is_empty() {
+        return Ok(0);
+    }
+    let Ok(client) = redis::Client::open(redis_url.trim()) else {
+        return Ok(0);
+    };
+    let Ok(mut conn) = client.get_multiplexed_async_connection().await else {
+        return Ok(0);
+    };
+
+    let mut live_nodes = std::collections::HashSet::<String>::new();
+    let mut cursor: u64 = 0;
+    for _ in 0..64 {
+        let Ok((next_cursor, batch)) = redis::cmd("SCAN")
+            .arg(cursor)
+            .arg("MATCH")
+            .arg("telpora:edge:node:*")
+            .arg("COUNT")
+            .arg(100)
+            .query_async::<(u64, Vec<String>)>(&mut conn)
+            .await
+        else {
+            return Ok(0);
+        };
+        for key in batch {
+            if let Some(node_id) = key.strip_prefix("telpora:edge:node:") {
+                live_nodes.insert(node_id.to_owned());
+            }
+        }
+        cursor = next_cursor;
+        if cursor == 0 {
+            break;
+        }
+    }
+
+    let cutoff: laravel::time::Timestamp = {
+        use laravel::time::ToSpan as _;
+        (laravel::now() - 90_i64.seconds()).into()
+    };
+    let active = TunnelSession::query()
+        .filter(TunnelSession::disconnected_at.is_null() & TunnelSession::connected_at.lt(cutoff))
+        .get()
+        .await?;
+
+    let mut reaped = 0_u64;
+    for mut sess in active {
+        if !live_nodes.contains(&sess.edge_node_id) {
+            update!(sess {
+                disconnected_at: Some(laravel::now()),
+                disconnect_reason: Some("edge_node_offline_reaped".to_owned()),
+            })
+            .await?;
+            reaped += 1;
+        }
+    }
+
+    Ok(reaped)
 }
 
 pub async fn report_usage_batch(deltas: Vec<SessionUsageDelta>) -> laravel::Result<Vec<i64>> {

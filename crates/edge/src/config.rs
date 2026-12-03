@@ -13,6 +13,7 @@ pub struct EdgeConfig {
     pub grace_hold_duration: Duration,
     pub heartbeat_timeout: Duration,
     pub redis_url: Option<String>,
+    pub internal_secret: String,
     pub interstitial_secret: String,
     pub tcp_bind_host: String,
     pub trusted_proxies: Vec<String>,
@@ -31,6 +32,7 @@ impl Default for EdgeConfig {
             grace_hold_duration: Duration::from_secs(45),
             heartbeat_timeout: Duration::from_secs(45),
             redis_url: None,
+            internal_secret: String::new(),
             interstitial_secret: "telpora-local-interstitial-secret".to_owned(),
             tcp_bind_host: "127.0.0.1".to_owned(),
             trusted_proxies: vec!["127.0.0.1/32".to_owned(), "::1/128".to_owned()],
@@ -89,6 +91,7 @@ impl EdgeConfig {
             grace_hold_duration: Duration::from_secs(45),
             heartbeat_timeout: Duration::from_secs(45),
             redis_url: std::env::var("REDIS_URL").ok().filter(|v| !v.trim().is_empty()),
+            internal_secret,
             interstitial_secret,
             tcp_bind_host: std::env::var("TELPORA_TCP_BIND_HOST")
                 .ok()

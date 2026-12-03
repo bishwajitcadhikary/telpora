@@ -71,6 +71,7 @@ struct GraceHoldEntry {
     session_id: String,
     workspace_id: i64,
     user_id: i64,
+    #[allow(dead_code)]
     resume_token: String,
     skip_interstitial: bool,
     plan_rpm: Option<u32>,
@@ -101,6 +102,7 @@ pub struct SessionHub {
     pub rate_limiter: RateLimiter,
     state: RwLock<HubState>,
     redis: Option<redis::Client>,
+    draining: std::sync::atomic::AtomicBool,
 }
 
 impl SessionHub {
@@ -123,10 +125,19 @@ impl SessionHub {
                 grace_tcp_ports: HashMap::new(),
             }),
             redis,
+            draining: std::sync::atomic::AtomicBool::new(false),
         });
 
         hub.spawn_background_tasks();
         hub
+    }
+
+    pub fn is_draining(&self) -> bool {
+        self.draining.load(Ordering::Relaxed)
+    }
+
+    pub async fn active_session_count(&self) -> usize {
+        self.state.read().await.sessions.len()
     }
 
     fn spawn_background_tasks(self: &Arc<Self>) {
@@ -146,7 +157,7 @@ impl SessionHub {
                 interval.tick().await;
                 let deltas = hub.collect_usage_deltas().await;
                 if !deltas.is_empty() {
-                    match hub.control_plane.report_usage_batch(deltas).await {
+                    match hub.control_plane.report_usage_batch(deltas.clone()).await {
                         Ok(exceeded_workspaces) => {
                             for workspace_id in exceeded_workspaces {
                                 hub.force_disconnect_workspace(
@@ -158,7 +169,9 @@ impl SessionHub {
                             }
                         }
                         Err(err) => {
-                            tracing::debug!(error = %err, "usage batch flush failed");
+                            // Re-credit failed deltas so metered usage is never silently lost on transient outages.
+                            hub.recredit_usage_deltas(&deltas).await;
+                            tracing::warn!(error = %err, "usage batch flush failed; deltas re-credited");
                         }
                     }
                 }
@@ -188,11 +201,13 @@ impl SessionHub {
             state.grace_tcp_ports.remove(port);
         }
 
+        // Rotate resume_token on every successful resume to prevent replay/reuse of old tokens.
+        let rotated_resume_token = uuid::Uuid::new_v4().to_string();
         let session = ActiveSession {
             session_id: held.session_id.clone(),
             workspace_id: held.workspace_id,
             user_id: held.user_id,
-            resume_token: held.resume_token,
+            resume_token: rotated_resume_token,
             skip_interstitial: held.skip_interstitial,
             plan_rpm: held.plan_rpm,
             plan_max_payload_bytes: held.plan_max_payload_bytes,
@@ -570,8 +585,9 @@ impl SessionHub {
         }
     }
 
-    /// Gracefully drain all active tunnel sessions (e.g. on SIGTERM), advising clients to reconnect.
+    /// Gracefully drain all active tunnel sessions AND grace-held sessions (e.g. on SIGTERM).
     pub async fn drain_all(self: &Arc<Self>, message: String) {
+        self.draining.store(true, Ordering::Relaxed);
         let sessions: Vec<ActiveSession> = {
             let state = self.state.read().await;
             state.sessions.values().cloned().collect()
@@ -598,11 +614,43 @@ impl SessionHub {
             session.mux.close().await;
         }
 
+        // Also flush any grace-held sessions so they don't stay orphaned in PostgreSQL.
+        let held_entries: Vec<GraceHoldEntry> = {
+            let mut state = self.state.write().await;
+            state.grace_hosts.clear();
+            state.grace_tcp_ports.clear();
+            state.grace_holds.drain().map(|(_, v)| v).collect()
+        };
+        for held in held_entries {
+            let _ = held.cancel_tx.send(());
+            let _ = self
+                .control_plane
+                .report_session_closed(SessionDisconnectReport {
+                    session_id: held.session_id,
+                    bytes_in: held.bytes_in.swap(0, Ordering::Relaxed),
+                    bytes_out: held.bytes_out.swap(0, Ordering::Relaxed),
+                    request_count: held.request_count.swap(0, Ordering::Relaxed),
+                    reason: "edge_draining".to_owned(),
+                })
+                .await;
+        }
+
         if let Some(client) = &self.redis
             && let Ok(mut conn) = client.get_multiplexed_async_connection().await
         {
             let node_key = format!("telpora:edge:node:{}", self.config.node_id);
             let _: Result<i64, _> = redis::cmd("DEL").arg(&node_key).query_async(&mut conn).await;
+        }
+    }
+
+    async fn recredit_usage_deltas(&self, deltas: &[SessionUsageDelta]) {
+        let state = self.state.read().await;
+        for d in deltas {
+            if let Some(session) = state.sessions.get(&d.session_id) {
+                session.bytes_in.fetch_add(d.bytes_in, Ordering::Relaxed);
+                session.bytes_out.fetch_add(d.bytes_out, Ordering::Relaxed);
+                session.request_count.fetch_add(d.request_count, Ordering::Relaxed);
+            }
         }
     }
 
@@ -744,7 +792,13 @@ impl SessionHub {
 }
 
 pub fn strip_port(host: &str) -> &str {
-    host.split(':').next().unwrap_or(host)
+    let trimmed = host.trim();
+    let without_port = if let Some(rest) = trimmed.strip_prefix('[') {
+        rest.split_once(']').map_or(trimmed, |(ip, _)| &trimmed[..ip.len() + 2])
+    } else {
+        trimmed.split(':').next().unwrap_or(trimmed)
+    };
+    without_port.trim_end_matches('.')
 }
 
 /// Longest-prefix path route matcher.

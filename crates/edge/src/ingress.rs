@@ -35,6 +35,8 @@ pub fn router(hub: Arc<SessionHub>) -> Router {
     Router::new()
         .route(CONTROL_PATH, get(handle_control_upgrade))
         .route("/_telpora/health", get(handle_health))
+        .route("/_telpora/ready", get(handle_ready))
+        .route("/_telpora/metrics", get(handle_metrics))
         .route("/_telpora/ping", get(handle_ping))
         .fallback(any(handle_tunnel_request))
         .with_state(hub)
@@ -42,6 +44,58 @@ pub fn router(hub: Arc<SessionHub>) -> Router {
 
 async fn handle_health() -> impl IntoResponse {
     (StatusCode::OK, "ok")
+}
+
+async fn handle_ready(State(hub): State<Arc<SessionHub>>) -> impl IntoResponse {
+    if hub.is_draining() {
+        return (StatusCode::SERVICE_UNAVAILABLE, "draining");
+    }
+    (StatusCode::OK, "ready")
+}
+
+async fn handle_metrics(headers: HeaderMap, State(hub): State<Arc<SessionHub>>) -> impl IntoResponse {
+    if !hub.config.internal_secret.trim().is_empty() {
+        let provided = headers
+            .get("x-telpora-internal-secret")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        if provided != hub.config.internal_secret.trim() {
+            return (StatusCode::UNAUTHORIZED, "unauthorized".to_owned()).into_response();
+        }
+    }
+    let active = hub.active_session_count().await;
+    let draining = if hub.is_draining() { 1 } else { 0 };
+    let body = format!(
+        "# HELP telpora_edge_active_sessions Active multiplexed tunnel sessions on this edge node\n\
+         # TYPE telpora_edge_active_sessions gauge\n\
+         telpora_edge_active_sessions{{node_id=\"{}\",region=\"{}\"}} {active}\n\
+         # HELP telpora_edge_draining Whether this edge node is currently draining (1=draining)\n\
+         # TYPE telpora_edge_draining gauge\n\
+         telpora_edge_draining{{node_id=\"{}\",region=\"{}\"}} {draining}\n",
+        hub.config.node_id, hub.config.region, hub.config.node_id, hub.config.region
+    );
+    (
+        StatusCode::OK,
+        [("content-type", "text/plain; version=0.0.4; charset=utf-8")],
+        body,
+    )
+        .into_response()
+}
+
+fn extract_trusted_proto(
+    headers: &HeaderMap,
+    peer_ip: Option<std::net::IpAddr>,
+    trusted_proxies: &[String],
+    default_scheme: &str,
+) -> String {
+    let from_trusted = peer_ip.is_none_or(|ip| trusted_proxies.iter().any(|cidr| crate::tcp::cidr_matches(cidr, ip)));
+    if from_trusted && let Some(raw) = headers.get("x-forwarded-proto").and_then(|v| v.to_str().ok()) {
+        let first = raw.split(',').next().unwrap_or("").trim().to_ascii_lowercase();
+        if first == "http" || first == "https" {
+            return first;
+        }
+    }
+    default_scheme.to_owned()
 }
 
 async fn handle_ping() -> impl IntoResponse {
@@ -86,7 +140,10 @@ async fn serve_control_session(
     let transport = WsByteStream::new(AxumWsAdapter::new(socket));
     let (mux_handle, mut mux_incoming) = spawn_mux(transport, yamux::Mode::Server);
 
-    let Some(mut control_stream) = mux_incoming.accept().await else {
+    let Ok(Some(mut control_stream)) =
+        tokio::time::timeout(std::time::Duration::from_secs(10), mux_incoming.accept()).await
+    else {
+        mux_handle.close().await;
         return;
     };
 
@@ -219,6 +276,17 @@ async fn serve_control_session(
         {
             Ok(session) => session,
             Err(taken) => {
+                // Prevent orphan active DB session when local registration fails after control-plane auth.
+                let _ = hub
+                    .control_plane
+                    .report_session_closed(crate::control_client::SessionDisconnectReport {
+                        session_id: grant.session_id.clone(),
+                        bytes_in: 0,
+                        bytes_out: 0,
+                        request_count: 0,
+                        reason: format!("edge_register_failed:{taken}"),
+                    })
+                    .await;
                 let code = if taken.starts_with("tcp:") {
                     RejectCode::NoFreeTcpPort
                 } else {
@@ -403,12 +471,12 @@ async fn handle_tunnel_request(State(hub): State<Arc<SessionHub>>, mut req: Requ
     let normalized_host = strip_port(&raw_host).to_ascii_lowercase();
 
     if req.method() == axum::http::Method::POST && req.uri().path() == interstitial::INTERSTITIAL_CONTINUE_PATH {
-        let is_https = req
-            .headers()
-            .get("x-forwarded-proto")
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or(&hub.config.public_scheme)
-            .eq_ignore_ascii_case("https");
+        let is_https = extract_trusted_proto(
+            req.headers(),
+            peer_addr.map(|addr| addr.ip()),
+            &hub.config.trusted_proxies,
+            &hub.config.public_scheme,
+        ) == "https";
         let body_bytes = axum::body::to_bytes(req.into_body(), 4096).await.unwrap_or_default();
         let redirect_to = interstitial::extract_redirect_from_form(&body_bytes);
         return interstitial::build_continue_response(
@@ -457,7 +525,11 @@ async fn handle_tunnel_request(State(hub): State<Arc<SessionHub>>, mut req: Requ
             {
                 return (
                     StatusCode::NOT_FOUND,
-                    [("content-type", "text/html; charset=utf-8")],
+                    [
+                        ("content-type", "text/html; charset=utf-8"),
+                        ("content-security-policy", "sandbox"),
+                        ("x-content-type-options", "nosniff"),
+                    ],
                     custom_html,
                 )
                     .into_response();
@@ -694,7 +766,13 @@ async fn handle_tunnel_request(State(hub): State<Arc<SessionHub>>, mut req: Requ
         peer_addr.map(|addr| addr.ip()),
         client_ip_addr,
         &hub.config.trusted_proxies,
-    );
+    ) && (hub.config.internal_secret.trim().is_empty()
+        || req
+            .headers()
+            .get("x-telpora-internal-secret")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v == hub.config.internal_secret.trim()));
+    req.headers_mut().remove("x-telpora-internal-secret");
     let is_inbox_replay = is_trusted_replay_source
         && req
             .headers()
@@ -738,12 +816,12 @@ async fn handle_tunnel_request(State(hub): State<Arc<SessionHub>>, mut req: Requ
         return (StatusCode::BAD_GATEWAY, "Failed to open tunnel data stream.").into_response();
     }
 
-    let proto = req
-        .headers()
-        .get("x-forwarded-proto")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or(&hub.config.public_scheme)
-        .to_owned();
+    let proto = extract_trusted_proto(
+        req.headers(),
+        peer_addr.map(|addr| addr.ip()),
+        &hub.config.trusted_proxies,
+        &hub.config.public_scheme,
+    );
 
     inject_forwarding_headers(req.headers_mut(), &raw_host, &remote_ip, &proto, &request_id);
 
@@ -759,11 +837,19 @@ async fn handle_tunnel_request(State(hub): State<Arc<SessionHub>>, mut req: Requ
     let counted_req_body = CountingBody::new(body, Arc::clone(&target.session.bytes_in));
     let upstream_req = Request::from_parts(parts, counted_req_body);
 
-    let (mut sender, conn) = match hyper::client::conn::http1::handshake(TokioIo::new(stream)).await {
-        Ok(pair) => pair,
-        Err(err) => {
+    let (mut sender, conn) = match tokio::time::timeout(
+        std::time::Duration::from_secs(15),
+        hyper::client::conn::http1::handshake(TokioIo::new(stream)),
+    )
+    .await
+    {
+        Ok(Ok(pair)) => pair,
+        Ok(Err(err)) => {
             tracing::debug!(error = %err, "hyper handshake over yamux failed");
             return (StatusCode::BAD_GATEWAY, "Tunnel upstream handshake failed.").into_response();
+        }
+        Err(_) => {
+            return (StatusCode::GATEWAY_TIMEOUT, "Tunnel upstream handshake timed out.").into_response();
         }
     };
 
@@ -773,17 +859,25 @@ async fn handle_tunnel_request(State(hub): State<Arc<SessionHub>>, mut req: Requ
         }
     });
 
-    let mut upstream_resp = match sender.send_request(upstream_req).await {
-        Ok(resp) => resp,
-        Err(err) => {
-            tracing::debug!(error = %err, "tunnel upstream request failed");
-            return (
-                StatusCode::BAD_GATEWAY,
-                "Local target did not return a valid HTTP response.",
-            )
-                .into_response();
-        }
-    };
+    let mut upstream_resp =
+        match tokio::time::timeout(std::time::Duration::from_secs(60), sender.send_request(upstream_req)).await {
+            Ok(Ok(resp)) => resp,
+            Ok(Err(err)) => {
+                tracing::debug!(error = %err, "tunnel upstream request failed");
+                return (
+                    StatusCode::BAD_GATEWAY,
+                    "Local target did not return a valid HTTP response.",
+                )
+                    .into_response();
+            }
+            Err(_) => {
+                return (
+                    StatusCode::GATEWAY_TIMEOUT,
+                    "Local target timed out waiting for headers.",
+                )
+                    .into_response();
+            }
+        };
 
     target.session.record_request(0, 0);
 
@@ -794,14 +888,13 @@ async fn handle_tunnel_request(State(hub): State<Arc<SessionHub>>, mut req: Requ
         let session = target.session.clone();
         tokio::spawn(async move {
             if let Ok((visitor_io, upstream_io)) = tokio::try_join!(visitor_upgrade, upstream_upgrade) {
-                let mut visitor_stream = TokioIo::new(visitor_io);
+                let mut visitor_stream = crate::tcp::CountingIo::new(
+                    TokioIo::new(visitor_io),
+                    Arc::clone(&session.bytes_in),
+                    Arc::clone(&session.bytes_out),
+                );
                 let mut upstream_stream = TokioIo::new(upstream_io);
-                if let Ok((from_visitor, from_upstream)) =
-                    tokio::io::copy_bidirectional(&mut visitor_stream, &mut upstream_stream).await
-                {
-                    session.bytes_in.fetch_add(from_visitor, Ordering::Relaxed);
-                    session.bytes_out.fetch_add(from_upstream, Ordering::Relaxed);
-                }
+                let _ = tokio::io::copy_bidirectional(&mut visitor_stream, &mut upstream_stream).await;
             }
         });
     }

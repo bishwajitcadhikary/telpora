@@ -1,11 +1,10 @@
 use serde::Serialize;
 use tauri::State;
+use telpora_client::inspector::ReplayModifiedPayload;
 use telpora_client::inspector::breakpoints::{BreakpointResolution, BreakpointRule, PausedRequest};
-use telpora_client::inspector::diff::{EntryDiffResult, diff_entries};
-use telpora_client::inspector::export::export_entry;
+use telpora_client::inspector::diff::EntryDiffResult;
 use telpora_client::inspector::mocks::MockRule;
 use telpora_client::inspector::store::{EntryFilter, TrafficEntry};
-use telpora_client::inspector::{ReplayModifiedPayload, execute_replay_core, replay_entry_direct};
 
 use crate::state::AppState;
 
@@ -31,23 +30,22 @@ pub async fn inspector_list(
         kind,
         tunnel,
     };
-    Ok(state.inspector.list_entries(&filter))
+    state.inspector_list(filter).await
 }
 
 #[tauri::command]
 pub async fn inspector_get(state: State<'_, AppState>, id: String) -> Result<Option<TrafficEntry>, String> {
-    Ok(state.inspector.get_entry(&id))
+    state.inspector_get(&id).await
 }
 
 #[tauri::command]
 pub async fn inspector_clear(state: State<'_, AppState>) -> Result<(), String> {
-    state.inspector.clear();
-    Ok(())
+    state.inspector_clear().await
 }
 
 #[tauri::command]
 pub async fn inspector_replay(state: State<'_, AppState>, id: String) -> Result<TrafficEntry, String> {
-    replay_entry_direct(&state.inspector, &id).await
+    state.inspector_replay(&id).await
 }
 
 #[tauri::command]
@@ -55,19 +53,15 @@ pub async fn inspector_replay_modified(
     state: State<'_, AppState>,
     payload: ReplayModifiedPayload,
 ) -> Result<TrafficEntry, String> {
-    execute_replay_core(&state.inspector, payload).await
+    state.inspector_replay_modified(payload).await
 }
 
 #[tauri::command]
 pub async fn inspector_export(state: State<'_, AppState>, id: String, format: String) -> Result<ExportResult, String> {
-    let entry = state
-        .inspector
-        .get_entry(&id)
-        .ok_or_else(|| format!("Traffic entry `{id}` not found."))?;
-    let (content_type, body) = export_entry(&entry, &format)?;
+    let exported = state.inspector_export(&id, &format).await?;
     Ok(ExportResult {
-        content_type: content_type.to_owned(),
-        body,
+        content_type: exported.content_type,
+        body: exported.body,
     })
 }
 
@@ -77,15 +71,7 @@ pub async fn inspector_diff(
     left_id: String,
     right_id: String,
 ) -> Result<EntryDiffResult, String> {
-    let left = state
-        .inspector
-        .get_entry(&left_id)
-        .ok_or_else(|| format!("Left traffic entry `{left_id}` not found."))?;
-    let right = state
-        .inspector
-        .get_entry(&right_id)
-        .ok_or_else(|| format!("Right traffic entry `{right_id}` not found."))?;
-    Ok(diff_entries(&left, &right))
+    state.inspector_diff(&left_id, &right_id).await
 }
 
 // ---------------------------------------------------------------------------
@@ -94,22 +80,22 @@ pub async fn inspector_diff(
 
 #[tauri::command]
 pub async fn breakpoints_list(state: State<'_, AppState>) -> Result<Vec<BreakpointRule>, String> {
-    Ok(state.inspector.breakpoints.list_rules())
+    state.breakpoints_list().await
 }
 
 #[tauri::command]
 pub async fn breakpoints_paused(state: State<'_, AppState>) -> Result<Vec<PausedRequest>, String> {
-    Ok(state.inspector.breakpoints.list_paused())
+    state.breakpoints_paused().await
 }
 
 #[tauri::command]
 pub async fn breakpoints_upsert(state: State<'_, AppState>, rule: BreakpointRule) -> Result<BreakpointRule, String> {
-    Ok(state.inspector.breakpoints.upsert_rule(rule))
+    state.breakpoints_upsert(rule).await
 }
 
 #[tauri::command]
 pub async fn breakpoints_delete(state: State<'_, AppState>, id: String) -> Result<bool, String> {
-    Ok(state.inspector.breakpoints.delete_rule(&id))
+    state.breakpoints_delete(&id).await
 }
 
 #[tauri::command]
@@ -118,11 +104,7 @@ pub async fn breakpoints_resolve(
     pause_id: String,
     resolution: BreakpointResolution,
 ) -> Result<bool, String> {
-    let ok = state.inspector.breakpoints.resolve(&pause_id, resolution);
-    if ok {
-        state.inspector.emit_breakpoint_resolved(pause_id);
-    }
-    Ok(ok)
+    state.breakpoints_resolve(&pause_id, resolution).await
 }
 
 // ---------------------------------------------------------------------------
@@ -131,15 +113,15 @@ pub async fn breakpoints_resolve(
 
 #[tauri::command]
 pub async fn mocks_list(state: State<'_, AppState>) -> Result<Vec<MockRule>, String> {
-    Ok(state.inspector.mocks.list())
+    state.mocks_list().await
 }
 
 #[tauri::command]
 pub async fn mocks_upsert(state: State<'_, AppState>, rule: MockRule) -> Result<MockRule, String> {
-    Ok(state.inspector.mocks.upsert(rule))
+    state.mocks_upsert(rule).await
 }
 
 #[tauri::command]
 pub async fn mocks_delete(state: State<'_, AppState>, id: String) -> Result<bool, String> {
-    Ok(state.inspector.mocks.delete(&id))
+    state.mocks_delete(&id).await
 }

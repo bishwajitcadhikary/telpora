@@ -32,6 +32,8 @@ pub fn routes(route: &mut Router) {
             internal_routes.post("/edge-otp/send", internal::edge_security::send_otp);
             internal_routes.post("/edge-otp/verify", internal::edge_security::verify_otp);
             internal_routes.get("/ip-presets/{slug}", internal::edge_security::show_ip_preset);
-            internal_routes.post("/inbox/capture", internal::webhook_inbox::capture);
+            internal_routes
+                .post("/inbox/capture", internal::webhook_inbox::capture)
+                .middleware(laravel::http::middleware::LimitBody::bytes(16 * 1024 * 1024));
         });
 }

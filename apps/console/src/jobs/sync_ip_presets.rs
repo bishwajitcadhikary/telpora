@@ -18,22 +18,49 @@ impl SyncIpPresets {
             .build()
             .map_err(|err| laravel::Error::msg(format!("http client init failed: {err}")))?;
 
-        if let Ok(resp) = client.get(STRIPE_WEBHOOKS_URL).send().await
-            && resp.status().is_success()
-            && let Ok(json) = resp.json::<serde_json::Value>().await
-            && let Some(arr) = json.get("WEBHOOKS").and_then(|v| v.as_array())
-        {
-            let cidrs: Vec<String> = arr.iter().filter_map(|v| v.as_str().map(ToOwned::to_owned)).collect();
-            let _ = edge_security::upsert_ip_preset("stripe", &cidrs, STRIPE_WEBHOOKS_URL).await;
+        let mut errors: Vec<String> = Vec::new();
+
+        match client.get(STRIPE_WEBHOOKS_URL).send().await {
+            Ok(resp) if resp.status().is_success() => match resp.json::<serde_json::Value>().await {
+                Ok(json) => {
+                    if let Some(arr) = json.get("WEBHOOKS").and_then(|v| v.as_array()) {
+                        let cidrs: Vec<String> = arr.iter().filter_map(|v| v.as_str().map(ToOwned::to_owned)).collect();
+                        if let Err(err) = edge_security::upsert_ip_preset("stripe", &cidrs, STRIPE_WEBHOOKS_URL).await {
+                            errors.push(format!("stripe upsert failed: {err}"));
+                        }
+                    } else {
+                        errors.push("stripe payload missing WEBHOOKS array".to_owned());
+                    }
+                }
+                Err(err) => errors.push(format!("stripe json decode failed: {err}")),
+            },
+            Ok(resp) => errors.push(format!("stripe HTTP {}", resp.status())),
+            Err(err) => errors.push(format!("stripe fetch failed: {err}")),
         }
 
-        if let Ok(resp) = client.get(GITHUB_META_URL).send().await
-            && resp.status().is_success()
-            && let Ok(json) = resp.json::<serde_json::Value>().await
-            && let Some(arr) = json.get("hooks").and_then(|v| v.as_array())
-        {
-            let cidrs: Vec<String> = arr.iter().filter_map(|v| v.as_str().map(ToOwned::to_owned)).collect();
-            let _ = edge_security::upsert_ip_preset("github", &cidrs, GITHUB_META_URL).await;
+        match client.get(GITHUB_META_URL).send().await {
+            Ok(resp) if resp.status().is_success() => match resp.json::<serde_json::Value>().await {
+                Ok(json) => {
+                    if let Some(arr) = json.get("hooks").and_then(|v| v.as_array()) {
+                        let cidrs: Vec<String> = arr.iter().filter_map(|v| v.as_str().map(ToOwned::to_owned)).collect();
+                        if let Err(err) = edge_security::upsert_ip_preset("github", &cidrs, GITHUB_META_URL).await {
+                            errors.push(format!("github upsert failed: {err}"));
+                        }
+                    } else {
+                        errors.push("github payload missing hooks array".to_owned());
+                    }
+                }
+                Err(err) => errors.push(format!("github json decode failed: {err}")),
+            },
+            Ok(resp) => errors.push(format!("github HTTP {}", resp.status())),
+            Err(err) => errors.push(format!("github fetch failed: {err}")),
+        }
+
+        if !errors.is_empty() {
+            return Err(laravel::Error::msg(format!(
+                "IP preset sync failed: {}",
+                errors.join("; ")
+            )));
         }
 
         Ok(())

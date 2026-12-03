@@ -33,6 +33,11 @@ impl MockRuleRegistry {
         self.rules.read().expect("mock rules read lock").clone()
     }
 
+    pub fn replace_rules(&self, new_rules: Vec<MockRule>) {
+        let mut rules = self.rules.write().expect("mock rules write lock");
+        *rules = new_rules;
+    }
+
     pub fn upsert(&self, mut rule: MockRule) -> MockRule {
         if rule.id.trim().is_empty() {
             rule.id = Uuid::new_v4().to_string();

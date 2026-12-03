@@ -1,13 +1,14 @@
 use std::collections::HashMap;
 use std::convert::Infallible;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Instant;
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use http::header::{
-    ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_METHODS, ACCESS_CONTROL_ALLOW_ORIGIN, CONNECTION, HOST,
-    HeaderName, HeaderValue, UPGRADE,
+    ACCESS_CONTROL_ALLOW_CREDENTIALS, ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_METHODS,
+    ACCESS_CONTROL_ALLOW_ORIGIN, CONNECTION, HOST, HeaderName, HeaderValue, LOCATION, ORIGIN, REFERER, SET_COOKIE,
+    UPGRADE, VARY,
 };
 use http::{HeaderMap, Method, Request, Response, StatusCode};
 use http_body_util::combinators::BoxBody;
@@ -48,6 +49,8 @@ pub struct LocalTarget {
     pub host: String,
     pub port: u16,
     pub authority: String,
+    pub use_tls: bool,
+    pub dual_stack_loopback: bool,
     pub host_header: HostHeaderMode,
     pub request_headers: Vec<(HeaderName, HeaderValue)>,
     pub response_headers: Vec<(HeaderName, HeaderValue)>,
@@ -70,6 +73,9 @@ impl LocalTarget {
         if trimmed.is_empty() || trimmed == ":" {
             return Err(format!("Invalid target `{raw}`: target cannot be empty"));
         }
+        let port_only =
+            (trimmed.starts_with(':') && trimmed.len() > 1 && trimmed[1..].chars().all(|c| c.is_ascii_digit()))
+                || trimmed.chars().all(|c| c.is_ascii_digit());
         let normalized = if trimmed.contains("://") {
             trimmed.to_owned()
         } else if trimmed.starts_with(':') && trimmed.len() > 1 && trimmed[1..].chars().all(|c| c.is_ascii_digit()) {
@@ -89,7 +95,9 @@ impl LocalTarget {
             .port_or_known_default()
             .ok_or_else(|| format!("Target `{raw}` has no port"))?;
 
-        let authority = if (parsed.scheme() == "http" && port == 80) || (parsed.scheme() == "https" && port == 443) {
+        let use_tls = parsed.scheme().eq_ignore_ascii_case("https");
+        let dual_stack_loopback = port_only || host.eq_ignore_ascii_case("localhost");
+        let authority = if (!use_tls && port == 80) || (use_tls && port == 443) {
             host.clone()
         } else {
             format!("{host}:{port}")
@@ -99,11 +107,21 @@ impl LocalTarget {
             host,
             port,
             authority,
+            use_tls,
+            dual_stack_loopback,
             host_header,
             request_headers,
             response_headers,
             prevent_cors,
         })
+    }
+
+    pub fn scheme(&self) -> &'static str {
+        if self.use_tls { "https" } else { "http" }
+    }
+
+    pub fn origin(&self) -> String {
+        format!("{}://{}", self.scheme(), self.authority)
     }
 
     pub fn connect_addr(&self) -> String {
@@ -147,10 +165,68 @@ pub fn parse_header_pair(raw: &str) -> Result<(HeaderName, HeaderValue), String>
 }
 
 pub fn apply_request_rewrites(target: &LocalTarget, headers: &mut HeaderMap) {
+    apply_request_rewrites_with_public_url(target, headers, None);
+}
+
+pub fn apply_request_rewrites_with_public_url(target: &LocalTarget, headers: &mut HeaderMap, public_url: Option<&str>) {
+    let mut parsed_public_origin: Option<String> = None;
+    if let Some(pub_url) = public_url
+        && let Ok(parsed) = Url::parse(pub_url)
+    {
+        if let Some(pub_host) = parsed.host_str() {
+            let pub_authority = match parsed.port() {
+                Some(p) => format!("{pub_host}:{p}"),
+                None => pub_host.to_owned(),
+            };
+            parsed_public_origin = Some(format!("{}://{pub_authority}", parsed.scheme()));
+            if !headers.contains_key("x-forwarded-host")
+                && let Ok(val) = HeaderValue::from_str(&pub_authority)
+            {
+                headers.insert(HeaderName::from_static("x-forwarded-host"), val);
+            }
+        }
+        if !headers.contains_key("x-forwarded-proto")
+            && let Ok(val) = HeaderValue::from_str(parsed.scheme())
+        {
+            headers.insert(HeaderName::from_static("x-forwarded-proto"), val);
+        }
+    }
+
     match &target.host_header {
         HostHeaderMode::Rewrite => {
             if let Ok(val) = HeaderValue::from_str(&target.authority) {
                 headers.insert(HOST, val);
+            }
+            // Rewrite same-tunnel Origin & Referer to local target origin so Laravel CSRF/Sanctum,
+            // Rails, Django, phpMyAdmin, and Vite 6 accept proxied browser mutations seamlessly.
+            if let Some(ref pub_origin) = parsed_public_origin {
+                let target_origin = target.origin();
+                let alt_pub_origin = pub_origin
+                    .strip_prefix("https://")
+                    .map(|h| format!("http://{h}"))
+                    .or_else(|| pub_origin.strip_prefix("http://").map(|h| format!("https://{h}")));
+
+                if !target.prevent_cors
+                    && let Some(orig) = headers.get(ORIGIN).and_then(|v| v.to_str().ok()).map(str::to_owned)
+                    && (orig.eq_ignore_ascii_case(pub_origin)
+                        || alt_pub_origin.as_deref().is_some_and(|a| orig.eq_ignore_ascii_case(a)))
+                    && let Ok(val) = HeaderValue::from_str(&target_origin)
+                {
+                    headers.insert(ORIGIN, val);
+                }
+
+                if let Some(referer) = headers.get(REFERER).and_then(|v| v.to_str().ok()).map(str::to_owned) {
+                    let rewritten = rewrite_origin_prefix(&referer, pub_origin, &target_origin).or_else(|| {
+                        alt_pub_origin
+                            .as_deref()
+                            .and_then(|a| rewrite_origin_prefix(&referer, a, &target_origin))
+                    });
+                    if let Some(new_ref) = rewritten
+                        && let Ok(val) = HeaderValue::from_str(&new_ref)
+                    {
+                        headers.insert(REFERER, val);
+                    }
+                }
             }
         }
         HostHeaderMode::Preserve => {}
@@ -162,7 +238,7 @@ pub fn apply_request_rewrites(target: &LocalTarget, headers: &mut HeaderMap) {
     }
 
     if target.prevent_cors {
-        headers.remove("origin");
+        headers.remove(ORIGIN);
     }
 
     for (name, value) in &target.request_headers {
@@ -170,14 +246,127 @@ pub fn apply_request_rewrites(target: &LocalTarget, headers: &mut HeaderMap) {
     }
 }
 
+fn rewrite_origin_prefix(value: &str, from_origin: &str, to_origin: &str) -> Option<String> {
+    if value.len() < from_origin.len() {
+        return None;
+    }
+    if value[..from_origin.len()].eq_ignore_ascii_case(from_origin) {
+        let rest = &value[from_origin.len()..];
+        if rest.is_empty() || rest.starts_with('/') || rest.starts_with('?') || rest.starts_with('#') {
+            return Some(format!("{to_origin}{rest}"));
+        }
+    }
+    None
+}
+
 pub fn apply_response_rewrites(target: &LocalTarget, headers: &mut HeaderMap) {
+    apply_response_rewrites_with_context(target, headers, None, None);
+}
+
+pub fn apply_response_rewrites_with_public_url(
+    target: &LocalTarget,
+    headers: &mut HeaderMap,
+    public_url: Option<&str>,
+) {
+    apply_response_rewrites_with_context(target, headers, public_url, None);
+}
+
+pub fn apply_response_rewrites_with_context(
+    target: &LocalTarget,
+    headers: &mut HeaderMap,
+    public_url: Option<&str>,
+    request_origin: Option<&str>,
+) {
+    if let Some(pub_url) = public_url {
+        let public_origin = pub_url.trim_end_matches('/');
+        if let Some(loc) = headers
+            .get(LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .map(ToOwned::to_owned)
+            && let Some(rewritten) = rewrite_redirect_location(&loc, target, public_origin)
+            && let Ok(val) = HeaderValue::from_str(&rewritten)
+        {
+            headers.insert(LOCATION, val);
+        }
+
+        // Strip local host Domain=<target.host> from Set-Cookie so browser accepts cookies on the tunnel host.
+        if headers.contains_key(SET_COOKIE) {
+            let cookies: Vec<HeaderValue> = headers
+                .get_all(SET_COOKIE)
+                .iter()
+                .map(|val| {
+                    let Ok(raw) = val.to_str() else {
+                        return val.clone();
+                    };
+                    let stripped = strip_cookie_domain(raw, &target.host);
+                    HeaderValue::from_str(&stripped).unwrap_or_else(|_| val.clone())
+                })
+                .collect();
+            headers.remove(SET_COOKIE);
+            for c in cookies {
+                headers.append(SET_COOKIE, c);
+            }
+        }
+    }
+
     if target.prevent_cors {
-        inject_cors_headers(headers);
+        inject_cors_headers(headers, request_origin);
     }
 
     for (name, value) in &target.response_headers {
         headers.insert(name.clone(), value.clone());
     }
+}
+
+fn rewrite_redirect_location(location: &str, target: &LocalTarget, public_origin: &str) -> Option<String> {
+    let mut candidates = vec![
+        format!("https://{}", target.authority),
+        format!("http://{}", target.authority),
+        format!("https://{}", target.host),
+        format!("http://{}", target.host),
+    ];
+    // Alias localhost <-> 127.0.0.1 <-> [::1] on the same port so local redirects rewrite seamlessly.
+    if matches!(
+        target.host.to_ascii_lowercase().as_str(),
+        "127.0.0.1" | "localhost" | "[::1]"
+    ) {
+        for alias in ["localhost", "127.0.0.1", "[::1]"] {
+            if !alias.eq_ignore_ascii_case(&target.host) {
+                let auth = if (!target.use_tls && target.port == 80) || (target.use_tls && target.port == 443) {
+                    alias.to_owned()
+                } else {
+                    format!("{alias}:{}", target.port)
+                };
+                candidates.push(format!("https://{auth}"));
+                candidates.push(format!("http://{auth}"));
+            }
+        }
+    }
+    for prefix in candidates {
+        if let Some(rewritten) = rewrite_origin_prefix(location, &prefix, public_origin) {
+            return Some(rewritten);
+        }
+    }
+    None
+}
+
+fn strip_cookie_domain(cookie: &str, local_host: &str) -> String {
+    let lower_host = local_host.to_ascii_lowercase();
+    let dotted_host = format!(".{lower_host}");
+    cookie
+        .split(';')
+        .filter(|part| {
+            let trimmed = part.trim();
+            if let Some((k, v)) = trimmed.split_once('=')
+                && k.trim().eq_ignore_ascii_case("domain")
+            {
+                let dom = v.trim().to_ascii_lowercase();
+                return dom != lower_host && dom != dotted_host;
+            }
+            true
+        })
+        .collect::<Vec<_>>()
+        .join(";")
 }
 
 pub async fn handle_incoming_stream(
@@ -231,19 +420,19 @@ pub async fn handle_incoming_stream(
         StreamKind::Tcp { remote_ip, remote_port } => {
             let target = Arc::clone(&route_table.default_target);
             let active = active_tcp_connections.fetch_add(1, Ordering::Relaxed) + 1;
-            eprintln!("tcp + {remote_ip}:{remote_port} (active: {active})");
+            tracing::info!(remote = %format!("{remote_ip}:{remote_port}"), active, "tcp stream opened");
 
-            match TcpStream::connect(target.connect_addr()).await {
+            match connect_local_tcp(&target).await {
                 Ok(mut local_tcp) => {
                     let _ = tokio::io::copy_bidirectional(&mut stream, &mut local_tcp).await;
                 }
                 Err(err) => {
-                    eprintln!("tcp ! failed connecting to {}: {err}", target.connect_addr());
+                    tracing::warn!(target = %target.connect_addr(), error = %err, "tcp local connect failed");
                 }
             }
 
             let remaining = active_tcp_connections.fetch_sub(1, Ordering::Relaxed).saturating_sub(1);
-            eprintln!("tcp - {remote_ip}:{remote_port} (active: {remaining})");
+            tracing::info!(remote = %format!("{remote_ip}:{remote_port}"), active = remaining, "tcp stream closed");
         }
     }
 }
@@ -257,21 +446,11 @@ async fn proxy_http_request(
     tunnel_key: String,
     public_url: String,
 ) -> Response<ProxyBody> {
-    if target.prevent_cors && req.method() == Method::OPTIONS {
-        let mut resp = Response::builder()
-            .status(StatusCode::NO_CONTENT)
-            .body(empty_body())
-            .expect("static preflight response");
-        apply_response_rewrites(&target, resp.headers_mut());
-        return resp;
-    }
-
-    let is_ws = is_websocket_upgrade(req.headers());
-    let mut inbound_upgrade = if is_ws {
-        Some(hyper::upgrade::on(&mut req))
-    } else {
-        None
-    };
+    let incoming_origin = req
+        .headers()
+        .get(ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
 
     let started_at_ms = now_millis();
     let timer = Instant::now();
@@ -284,15 +463,66 @@ async fn proxy_http_request(
         .map(|(k, v)| (k.as_str().to_owned(), v.to_str().unwrap_or("").to_owned()))
         .collect();
 
-    apply_request_rewrites(&target, req.headers_mut());
+    if target.prevent_cors && req.method() == Method::OPTIONS {
+        let mut resp = Response::builder()
+            .status(StatusCode::NO_CONTENT)
+            .body(empty_body())
+            .expect("static preflight response");
+        apply_response_rewrites_with_context(
+            &target,
+            resp.headers_mut(),
+            Some(&public_url),
+            incoming_origin.as_deref(),
+        );
+        if let Some(ref store) = inspector {
+            let resp_headers: Vec<(String, String)> = resp
+                .headers()
+                .iter()
+                .map(|(k, v)| (k.as_str().to_owned(), v.to_str().unwrap_or("").to_owned()))
+                .collect();
+            store.record_entry(TrafficEntry {
+                id: uuid::Uuid::new_v4().to_string(),
+                parent_entry_id: None,
+                tunnel_key,
+                public_url,
+                local_target: "cors-preflight".to_owned(),
+                kind: TrafficKind::Http,
+                method: method_str,
+                path: path_str,
+                query: query_str,
+                status: Some(204),
+                duration_ms: Some(timer.elapsed().as_millis() as u64),
+                started_at_ms,
+                request_headers: captured_req_headers,
+                request_body: None,
+                request_body_skipped: None,
+                response_headers: resp_headers,
+                response_body: None,
+                response_body_skipped: None,
+                webhook: None,
+                ws_frames: Vec::new(),
+                sse_events: Vec::new(),
+            });
+        }
+        return resp;
+    }
+
+    let is_ws = is_websocket_upgrade(req.headers());
+    let mut inbound_upgrade = if is_ws {
+        Some(hyper::upgrade::on(&mut req))
+    } else {
+        None
+    };
+
+    apply_request_rewrites_with_public_url(&target, req.headers_mut(), Some(&public_url));
 
     // 1. Check Local Mock Rules (intercepts even when local server is stopped).
     if !is_ws
         && let Some(ref store) = inspector
         && let Some(mock) = store.mocks.match_request(&tunnel_key, &method_str, &path_str)
     {
-        let req_bytes = req
-            .into_body()
+        let max_mock_bytes = store.max_body_bytes().max(64 * 1024);
+        let req_bytes = http_body_util::Limited::new(req.into_body(), max_mock_bytes)
             .collect()
             .await
             .map(|c| c.to_bytes())
@@ -486,11 +716,14 @@ async fn proxy_http_request(
                 }
                 parts.headers.clear();
                 for (k, v) in &edited_headers {
+                    if k.eq_ignore_ascii_case("content-encoding") {
+                        continue;
+                    }
                     if let (Ok(hn), Ok(hv)) = (HeaderName::from_bytes(k.as_bytes()), HeaderValue::from_str(v)) {
-                        parts.headers.insert(hn, hv);
+                        parts.headers.append(hn, hv);
                     }
                 }
-                apply_request_rewrites(&target, &mut parts.headers);
+                apply_request_rewrites_with_public_url(&target, &mut parts.headers, Some(&public_url));
                 final_req_headers = edited_headers;
                 breakpoint_override_body = Some(Bytes::from(edited_body));
                 let new_body = breakpoint_override_body.clone().unwrap_or_default();
@@ -504,7 +737,7 @@ async fn proxy_http_request(
                     id: id.clone(),
                     parent_entry_id: None,
                     tunnel_key,
-                    public_url,
+                    public_url: public_url.clone(),
                     local_target: target.connect_addr(),
                     kind: TrafficKind::Http,
                     method: final_method_str,
@@ -529,6 +762,7 @@ async fn proxy_http_request(
                     Some(Arc::clone(store)),
                     Some(id),
                     final_path_str,
+                    public_url,
                     timer,
                 )
                 .await;
@@ -543,7 +777,7 @@ async fn proxy_http_request(
                     id: id.clone(),
                     parent_entry_id: None,
                     tunnel_key,
-                    public_url,
+                    public_url: public_url.clone(),
                     local_target: target.connect_addr(),
                     kind: TrafficKind::Http,
                     method: final_method_str,
@@ -570,6 +804,7 @@ async fn proxy_http_request(
                     Some(Arc::clone(store)),
                     Some(id),
                     final_path_str,
+                    public_url,
                     timer,
                 )
                 .await;
@@ -592,7 +827,7 @@ async fn proxy_http_request(
                 id: id.clone(),
                 parent_entry_id: None,
                 tunnel_key,
-                public_url,
+                public_url: public_url.clone(),
                 local_target: target.connect_addr(),
                 kind: TrafficKind::Ws,
                 method: method_str,
@@ -619,7 +854,7 @@ async fn proxy_http_request(
                 id: id.clone(),
                 parent_entry_id: None,
                 tunnel_key,
-                public_url,
+                public_url: public_url.clone(),
                 local_target: target.connect_addr(),
                 kind: TrafficKind::Http,
                 method: method_str,
@@ -655,8 +890,8 @@ async fn proxy_http_request(
         (None, Request::from_parts(parts, body.boxed()))
     };
 
-    let tcp = match TcpStream::connect(target.connect_addr()).await {
-        Ok(stream) => stream,
+    let mut sender = match connect_local_http1(&target).await {
+        Ok(sender) => sender,
         Err(err) => {
             if let (Some(store), Some(id)) = (&inspector, &entry_id) {
                 store.update_entry(id, |e| {
@@ -664,34 +899,9 @@ async fn proxy_http_request(
                     e.duration_ms = Some(timer.elapsed().as_millis() as u64);
                 });
             }
-            return text_response(
-                StatusCode::BAD_GATEWAY,
-                format!(
-                    "Telpora could not connect to local target {}: {err}",
-                    target.connect_addr()
-                ),
-            );
+            return text_response(StatusCode::BAD_GATEWAY, err);
         }
     };
-
-    let (mut sender, conn) = match hyper::client::conn::http1::handshake(TokioIo::new(tcp)).await {
-        Ok(pair) => pair,
-        Err(err) => {
-            if let (Some(store), Some(id)) = (&inspector, &entry_id) {
-                store.update_entry(id, |e| {
-                    e.status = Some(502);
-                    e.duration_ms = Some(timer.elapsed().as_millis() as u64);
-                });
-            }
-            return text_response(StatusCode::BAD_GATEWAY, format!("Local HTTP handshake failed: {err}"));
-        }
-    };
-
-    tokio::spawn(async move {
-        if let Err(err) = conn.with_upgrades().await {
-            tracing::debug!(error = %err, "local upstream connection closed");
-        }
-    });
 
     let mut upstream_resp = match sender.send_request(upstream_req).await {
         Ok(resp) => resp,
@@ -728,7 +938,12 @@ async fn proxy_http_request(
         });
     }
 
-    apply_response_rewrites(&target, upstream_resp.headers_mut());
+    apply_response_rewrites_with_context(
+        &target,
+        upstream_resp.headers_mut(),
+        Some(&public_url),
+        incoming_origin.as_deref(),
+    );
 
     let resp_status = upstream_resp.status().as_u16();
     let resp_headers: Vec<(String, String)> = upstream_resp
@@ -769,8 +984,16 @@ fn is_websocket_upgrade(headers: &HeaderMap) -> bool {
     has_upgrade && has_connection
 }
 
-fn inject_cors_headers(headers: &mut HeaderMap) {
-    headers.insert(ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+fn inject_cors_headers(headers: &mut HeaderMap, request_origin: Option<&str>) {
+    if let Some(origin) = request_origin.map(str::trim).filter(|o| !o.is_empty())
+        && let Ok(val) = HeaderValue::from_str(origin)
+    {
+        headers.insert(ACCESS_CONTROL_ALLOW_ORIGIN, val);
+        headers.insert(ACCESS_CONTROL_ALLOW_CREDENTIALS, HeaderValue::from_static("true"));
+        headers.append(VARY, HeaderValue::from_static("Origin"));
+    } else {
+        headers.insert(ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+    }
     headers.insert(
         ACCESS_CONTROL_ALLOW_METHODS,
         HeaderValue::from_static("GET, POST, PUT, PATCH, DELETE, OPTIONS"),
@@ -782,16 +1005,150 @@ fn full_body(bytes: Bytes) -> ProxyBody {
     Full::new(bytes).map_err(|never| match never {}).boxed()
 }
 
+static SHARED_LOCAL_TLS_CONFIG: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
+
+fn local_tls_config() -> Arc<rustls::ClientConfig> {
+    Arc::clone(SHARED_LOCAL_TLS_CONFIG.get_or_init(|| {
+        let mut tls_cfg =
+            rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+                .with_safe_default_protocol_versions()
+                .expect("local TLS protocol versions")
+                .dangerous()
+                .with_custom_certificate_verifier(Arc::new(LocalInsecureCertVerifier))
+                .with_no_client_auth();
+        tls_cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
+        Arc::new(tls_cfg)
+    }))
+}
+
+/// Connects to the local target with `TCP_NODELAY`, a 10s connect timeout, and
+/// Happy-Eyeballs IPv4/IPv6 loopback fallback for port-only and `localhost` targets
+/// (critical for Vite/Next.js servers bound only to `[::1]`).
+async fn connect_local_tcp(target: &LocalTarget) -> Result<TcpStream, String> {
+    let connect_timeout = Duration::from_secs(10);
+    let stream = if target.dual_stack_loopback {
+        let v4_addr = std::net::SocketAddr::from(([127, 0, 0, 1], target.port));
+        let v6_addr = std::net::SocketAddr::from(([0, 0, 0, 0, 0, 0, 0, 1], target.port));
+        match tokio::time::timeout(Duration::from_millis(250), TcpStream::connect(v4_addr)).await {
+            Ok(Ok(s)) => s,
+            _ => match tokio::time::timeout(connect_timeout, TcpStream::connect(v6_addr)).await {
+                Ok(Ok(s)) => s,
+                _ => tokio::time::timeout(connect_timeout, TcpStream::connect(v4_addr))
+                    .await
+                    .map_err(|_| format!("Timed out connecting to local target {}", target.connect_addr()))?
+                    .map_err(|err| {
+                        format!(
+                            "Telpora could not connect to local target {} (tried 127.0.0.1 and [::1]): {err}",
+                            target.connect_addr()
+                        )
+                    })?,
+            },
+        }
+    } else {
+        tokio::time::timeout(connect_timeout, TcpStream::connect(target.connect_addr()))
+            .await
+            .map_err(|_| format!("Timed out connecting to local target {}", target.connect_addr()))?
+            .map_err(|err| {
+                format!(
+                    "Telpora could not connect to local target {}: {err}",
+                    target.connect_addr()
+                )
+            })?
+    };
+
+    let _ = stream.set_nodelay(true);
+    Ok(stream)
+}
+
+async fn connect_local_http1(
+    target: &LocalTarget,
+) -> Result<hyper::client::conn::http1::SendRequest<ProxyBody>, String> {
+    let tcp = connect_local_tcp(target).await?;
+
+    if target.use_tls {
+        let connector = tokio_rustls::TlsConnector::from(local_tls_config());
+        // Strip IPv6 brackets (e.g. "[::1]" -> "::1") before calling ServerName::try_from.
+        let sni_host = target.host.trim_start_matches('[').trim_end_matches(']').to_owned();
+        let server_name = rustls::pki_types::ServerName::try_from(sni_host)
+            .map_err(|_| format!("Invalid TLS host `{}`", target.host))?;
+        let tls_stream = tokio::time::timeout(Duration::from_secs(10), connector.connect(server_name, tcp))
+            .await
+            .map_err(|_| format!("Local TLS handshake to {} timed out (10s)", target.connect_addr()))?
+            .map_err(|err| format!("Local TLS handshake to {} failed: {err}", target.connect_addr()))?;
+
+        let (sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(tls_stream))
+            .await
+            .map_err(|err| format!("Local HTTPS HTTP/1 handshake failed: {err}"))?;
+        tokio::spawn(async move {
+            if let Err(err) = conn.with_upgrades().await {
+                tracing::debug!(error = %err, "local TLS upstream connection closed");
+            }
+        });
+        Ok(sender)
+    } else {
+        let (sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(tcp))
+            .await
+            .map_err(|err| format!("Local HTTP handshake failed: {err}"))?;
+        tokio::spawn(async move {
+            if let Err(err) = conn.with_upgrades().await {
+                tracing::debug!(error = %err, "local upstream connection closed");
+            }
+        });
+        Ok(sender)
+    }
+}
+
+#[derive(Debug)]
+struct LocalInsecureCertVerifier;
+
+impl rustls::client::danger::ServerCertVerifier for LocalInsecureCertVerifier {
+    fn verify_server_cert(
+        &self,
+        _end_entity: &rustls::pki_types::CertificateDer<'_>,
+        _intermediates: &[rustls::pki_types::CertificateDer<'_>],
+        _server_name: &rustls::pki_types::ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: rustls::pki_types::UnixTime,
+    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+        Ok(rustls::client::danger::ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        _message: &[u8],
+        _cert: &rustls::pki_types::CertificateDer<'_>,
+        _dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        _message: &[u8],
+        _cert: &rustls::pki_types::CertificateDer<'_>,
+        _dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        rustls::crypto::ring::default_provider()
+            .signature_verification_algorithms
+            .supported_schemes()
+    }
+}
+
 async fn forward_prepared_http_request(
     upstream_req: Request<ProxyBody>,
     target: Arc<LocalTarget>,
     inspector: Option<Arc<InspectorStore>>,
     entry_id: Option<String>,
     path_str: String,
+    public_url: String,
     timer: Instant,
 ) -> Response<ProxyBody> {
-    let tcp = match TcpStream::connect(target.connect_addr()).await {
-        Ok(stream) => stream,
+    let mut sender = match connect_local_http1(&target).await {
+        Ok(sender) => sender,
         Err(err) => {
             if let (Some(store), Some(id)) = (&inspector, &entry_id) {
                 store.update_entry(id, |e| {
@@ -799,31 +1156,9 @@ async fn forward_prepared_http_request(
                     e.duration_ms = Some(timer.elapsed().as_millis() as u64);
                 });
             }
-            return text_response(
-                StatusCode::BAD_GATEWAY,
-                format!(
-                    "Telpora could not connect to local target {}: {err}",
-                    target.connect_addr()
-                ),
-            );
+            return text_response(StatusCode::BAD_GATEWAY, err);
         }
     };
-
-    let (mut sender, conn) = match hyper::client::conn::http1::handshake(TokioIo::new(tcp)).await {
-        Ok(pair) => pair,
-        Err(err) => {
-            if let (Some(store), Some(id)) = (&inspector, &entry_id) {
-                store.update_entry(id, |e| {
-                    e.status = Some(502);
-                    e.duration_ms = Some(timer.elapsed().as_millis() as u64);
-                });
-            }
-            return text_response(StatusCode::BAD_GATEWAY, format!("Local HTTP handshake failed: {err}"));
-        }
-    };
-    tokio::spawn(async move {
-        let _ = conn.with_upgrades().await;
-    });
 
     let mut upstream_resp = match sender.send_request(upstream_req).await {
         Ok(resp) => resp,
@@ -841,7 +1176,7 @@ async fn forward_prepared_http_request(
         }
     };
 
-    apply_response_rewrites(&target, upstream_resp.headers_mut());
+    apply_response_rewrites_with_context(&target, upstream_resp.headers_mut(), Some(&public_url), None);
     let resp_status = upstream_resp.status().as_u16();
     let resp_headers: Vec<(String, String)> = upstream_resp
         .headers()
@@ -967,10 +1302,43 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::NO_CONTENT);
-        assert_eq!(resp.headers().get(ACCESS_CONTROL_ALLOW_ORIGIN).unwrap(), "*");
+        assert_eq!(
+            resp.headers().get(ACCESS_CONTROL_ALLOW_ORIGIN).unwrap(),
+            "https://app.example.com"
+        );
+        assert_eq!(resp.headers().get(ACCESS_CONTROL_ALLOW_CREDENTIALS).unwrap(), "true");
         assert!(resp.headers().get(ACCESS_CONTROL_ALLOW_METHODS).is_some());
         assert_eq!(resp.headers().get("x-custom").unwrap(), "ok");
 
         let _ = server_task.await;
+    }
+
+    #[test]
+    fn rewrites_same_tunnel_origin_referer_and_loopback_redirects() {
+        let target = LocalTarget::parse("http://127.0.0.1:8000", false).unwrap();
+        let mut req_headers = HeaderMap::new();
+        req_headers.insert(ORIGIN, HeaderValue::from_static("https://app.tpl.qd.je"));
+        req_headers.insert(
+            REFERER,
+            HeaderValue::from_static("https://app.tpl.qd.je/login?next=/dashboard"),
+        );
+        apply_request_rewrites_with_public_url(&target, &mut req_headers, Some("https://app.tpl.qd.je"));
+        assert_eq!(req_headers.get(HOST).unwrap(), "127.0.0.1:8000");
+        assert_eq!(req_headers.get(ORIGIN).unwrap(), "http://127.0.0.1:8000");
+        assert_eq!(
+            req_headers.get(REFERER).unwrap(),
+            "http://127.0.0.1:8000/login?next=/dashboard"
+        );
+
+        let mut resp_headers = HeaderMap::new();
+        resp_headers.insert(
+            LOCATION,
+            HeaderValue::from_static("http://localhost:8000/dashboard?ok=1"),
+        );
+        apply_response_rewrites_with_public_url(&target, &mut resp_headers, Some("https://app.tpl.qd.je"));
+        assert_eq!(
+            resp_headers.get(LOCATION).unwrap(),
+            "https://app.tpl.qd.je/dashboard?ok=1"
+        );
     }
 }

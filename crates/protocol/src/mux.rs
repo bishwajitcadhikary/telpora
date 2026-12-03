@@ -54,11 +54,15 @@ impl MuxIncoming {
 
 pub fn spawn_mux<T: TunnelTransport>(transport: T, mode: Mode) -> (MuxHandle, MuxIncoming) {
     let mut config = Config::default();
-    config.set_max_num_streams(1024);
+    // yamux requires max_connection_receive_window >= 256 KiB * max_num_streams.
+    // 256 concurrent streams * 256 KiB = 64 MiB cap (16x safer than the 1 GiB default).
+    config.set_max_num_streams(256);
+    config.set_max_connection_receive_window(Some(64 * 1024 * 1024));
+    config.set_split_send_size(64 * 1024);
 
     let connection = Connection::new(transport, config, mode);
     let (cmd_tx, cmd_rx) = mpsc::channel::<MuxCommand>(128);
-    let (inbound_tx, inbound_rx) = mpsc::channel::<MuxStream>(128);
+    let (inbound_tx, inbound_rx) = mpsc::channel::<MuxStream>(256);
 
     tokio::spawn(run_driver(connection, cmd_rx, inbound_tx));
 
@@ -71,9 +75,18 @@ async fn run_driver<T: TunnelTransport>(
     inbound_tx: mpsc::Sender<MuxStream>,
 ) {
     let mut pending_opens: VecDeque<oneshot::Sender<Result<MuxStream, ProtocolError>>> = VecDeque::new();
-    let mut closing: Option<oneshot::Sender<()>> = None;
+    let mut closing: Option<Option<oneshot::Sender<()>>> = None;
+    let mut buffered_inbound: VecDeque<MuxStream> = VecDeque::new();
 
-    let _ = poll_fn(|cx| {
+    let res = poll_fn(|cx| {
+        // 0. Flush any buffered inbound streams when channel capacity frees up.
+        while let Some(stream) = buffered_inbound.pop_front() {
+            if let Err(tokio::sync::mpsc::error::TrySendError::Full(returned)) = inbound_tx.try_send(stream) {
+                buffered_inbound.push_front(returned);
+                break;
+            }
+        }
+
         // 1. Drain any queued commands from MuxHandle callers.
         while let Poll::Ready(cmd) = cmd_rx.poll_recv(cx) {
             match cmd {
@@ -88,11 +101,14 @@ async fn run_driver<T: TunnelTransport>(
                     while let Some(waiter) = pending_opens.pop_front() {
                         let _ = waiter.send(Err(ProtocolError::MuxClosed));
                     }
-                    closing = Some(reply);
+                    closing = Some(Some(reply));
                     break;
                 }
                 None => {
-                    // All MuxHandles dropped; let connection finish gracefully.
+                    // All MuxHandles dropped; drive Yamux close cleanly so peer sees EOF promptly.
+                    if closing.is_none() {
+                        closing = Some(None);
+                    }
                     break;
                 }
             }
@@ -102,7 +118,7 @@ async fn run_driver<T: TunnelTransport>(
         if closing.is_some() {
             return match connection.poll_close(cx) {
                 Poll::Ready(res) => {
-                    if let Some(reply) = closing.take() {
+                    if let Some(Some(reply)) = closing.take() {
                         let _ = reply.send(());
                     }
                     Poll::Ready(res)
@@ -131,10 +147,16 @@ async fn run_driver<T: TunnelTransport>(
         }
 
         // 4. Always poll inbound so Yamux advances control/window frames and accepts streams.
-        loop {
+        // Buffer overflow streams (bounded to 256) instead of silently dropping them.
+        while buffered_inbound.len() < 256 {
             match connection.poll_next_inbound(cx) {
                 Poll::Ready(Some(Ok(stream))) => {
-                    let _ = inbound_tx.try_send(stream.compat());
+                    if let Err(tokio::sync::mpsc::error::TrySendError::Full(returned)) =
+                        inbound_tx.try_send(stream.compat())
+                    {
+                        buffered_inbound.push_back(returned);
+                        break;
+                    }
                 }
                 Poll::Ready(Some(Err(err))) => {
                     while let Some(reply) = pending_opens.pop_front() {
@@ -155,6 +177,10 @@ async fn run_driver<T: TunnelTransport>(
         Poll::Pending
     })
     .await;
+
+    if let Err(err) = res {
+        let _ = err;
+    }
 }
 
 #[cfg(test)]

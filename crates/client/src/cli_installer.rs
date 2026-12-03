@@ -65,7 +65,12 @@ pub fn detect_bundled_cli_near(exe_dir: &Path) -> Option<PathBuf> {
 pub fn preferred_install_paths() -> Vec<PathBuf> {
     #[cfg(unix)]
     {
-        let mut paths = vec![PathBuf::from("/usr/local/bin/telpora")];
+        let mut paths = Vec::new();
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        {
+            paths.push(PathBuf::from("/opt/homebrew/bin/telpora"));
+        }
+        paths.push(PathBuf::from("/usr/local/bin/telpora"));
         if let Some(home) = dirs::home_dir() {
             paths.push(home.join(".local/bin/telpora"));
         }
@@ -216,7 +221,17 @@ pub fn uninstall_cli_from_candidates(bundled: &Path, candidates: &[PathBuf]) -> 
 fn install_single_link(bundled: &Path, dest: &Path) -> Result<(), std::io::Error> {
     use std::os::unix::fs::symlink;
 
-    if dest.symlink_metadata().is_ok() {
+    if let Ok(meta) = dest.symlink_metadata() {
+        // Never overwrite an independently installed standalone binary (e.g., Homebrew / cargo install).
+        if !meta.file_type().is_symlink() && !is_managed_copy(dest) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                format!(
+                    "Standalone binary already exists at {}; refusing to overwrite.",
+                    dest.display()
+                ),
+            ));
+        }
         fs::remove_file(dest)?;
     }
     symlink(bundled, dest)

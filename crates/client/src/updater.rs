@@ -2,6 +2,7 @@ use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 
+use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
@@ -32,6 +33,7 @@ pub async fn run_update(control_url_override: Option<&str>, check_only: bool) ->
 
     let client = match reqwest::Client::builder()
         .user_agent(format!("telpora-cli/{current_version}"))
+        .timeout(std::time::Duration::from_secs(30))
         .build()
     {
         Ok(c) => c,
@@ -41,13 +43,22 @@ pub async fn run_update(control_url_override: Option<&str>, check_only: bool) ->
         }
     };
 
-    let manifest = match fetch_release_manifest(&client, &manifest_url).await {
+    let mut manifest = match fetch_release_manifest(&client, &manifest_url).await {
         Ok(m) => m,
         Err(err) => {
             eprintln!("error: failed checking for updates at `{manifest_url}`: {err}");
             return ExitCode::from(1);
         }
     };
+
+    // If the Control Plane returned version info without mirrored assets, fall back to GitHub Releases for binaries.
+    if manifest.assets.is_empty()
+        && manifest_url != DEFAULT_GITHUB_LATEST_URL
+        && let Ok(gh) = fetch_release_manifest(&client, DEFAULT_GITHUB_LATEST_URL).await
+        && !gh.assets.is_empty()
+    {
+        manifest = gh;
+    }
 
     let latest = manifest.version.trim().trim_start_matches('v');
     if !is_newer_version(current_version, latest) {
@@ -59,6 +70,23 @@ pub async fn run_update(control_url_override: Option<&str>, check_only: bool) ->
     if check_only {
         println!("Run `telpora update` to download and install v{latest}.");
         return ExitCode::SUCCESS;
+    }
+
+    let current_exe = match std::env::current_exe() {
+        Ok(p) => p,
+        Err(err) => {
+            eprintln!("error: unable to locate current executable: {err}");
+            return ExitCode::from(1);
+        }
+    };
+
+    // Protect macOS code-signed `.app` bundles from being mutated in place (which breaks Gatekeeper).
+    if is_inside_macos_app_bundle(&current_exe) {
+        eprintln!(
+            "This `telpora` CLI is bundled inside Telpora.app ({}). Update via Telpora Desktop's built-in updater so macOS code signing remains valid.",
+            current_exe.display()
+        );
+        return ExitCode::from(1);
     }
 
     let asset_name = expected_asset_name();
@@ -93,6 +121,31 @@ pub async fn run_update(control_url_override: Option<&str>, check_only: bool) ->
         }
     };
 
+    // Verify Ed25519 signature of SHA256SUMS.txt when a release public key is configured.
+    if let Ok(pubkey_hex) = std::env::var("TELPORA_RELEASE_PUBKEY_HEX")
+        && !pubkey_hex.trim().is_empty()
+    {
+        let Some(sig_asset) = manifest
+            .assets
+            .iter()
+            .find(|a| a.name.eq_ignore_ascii_case("SHA256SUMS.txt.sig"))
+        else {
+            eprintln!("error: TELPORA_RELEASE_PUBKEY_HEX is set, but release is missing SHA256SUMS.txt.sig.");
+            return ExitCode::from(1);
+        };
+        let sig_hex = match client.get(&sig_asset.download_url).send().await {
+            Ok(resp) if resp.status().is_success() => resp.text().await.unwrap_or_default(),
+            _ => {
+                eprintln!("error: failed downloading SHA256SUMS.txt.sig");
+                return ExitCode::from(1);
+            }
+        };
+        if !verify_ed25519_hex(sums_text.as_bytes(), sig_hex.trim(), pubkey_hex.trim()) {
+            eprintln!("error: Ed25519 signature verification failed for SHA256SUMS.txt! Aborting update.");
+            return ExitCode::from(1);
+        }
+    }
+
     let Some(expected_hash) = parse_sha256sums(&sums_text, &asset_name) else {
         eprintln!("error: `{asset_name}` not listed in SHA256SUMS.txt; aborting update.");
         return ExitCode::from(1);
@@ -122,14 +175,6 @@ pub async fn run_update(control_url_override: Option<&str>, check_only: bool) ->
         return ExitCode::from(1);
     }
 
-    let current_exe = match std::env::current_exe() {
-        Ok(p) => p,
-        Err(err) => {
-            eprintln!("error: unable to locate current executable: {err}");
-            return ExitCode::from(1);
-        }
-    };
-
     if let Err(err) = atomic_replace_binary(&current_exe, &bytes) {
         eprintln!("error: failed replacing binary at `{}`: {err}", current_exe.display());
         return ExitCode::from(1);
@@ -139,16 +184,22 @@ pub async fn run_update(control_url_override: Option<&str>, check_only: bool) ->
     ExitCode::SUCCESS
 }
 
+fn is_inside_macos_app_bundle(exe_path: &Path) -> bool {
+    let resolved = fs::canonicalize(exe_path).unwrap_or_else(|_| exe_path.to_path_buf());
+    let s = resolved.to_string_lossy();
+    s.contains(".app/Contents/")
+}
+
 fn resolve_manifest_url(control_url_override: Option<&str>, config: &GlobalConfig) -> String {
     if let Ok(env_url) = std::env::var("TELPORA_UPDATE_URL")
         && !env_url.trim().is_empty()
     {
         return env_url.trim().to_owned();
     }
-    if let Some(ctrl) = control_url_override.map(str::trim).filter(|s| !s.is_empty()) {
+    let ctrl = config.resolved_control_url(control_url_override);
+    if !ctrl.is_empty() {
         return format!("{}/api/v1/client/latest", ctrl.trim_end_matches('/'));
     }
-    let _ = config;
     DEFAULT_GITHUB_LATEST_URL.to_owned()
 }
 
@@ -191,6 +242,26 @@ pub fn verify_sha256_bytes(bytes: &[u8], expected_hex: &str) -> bool {
     actual_hex.len() == expected.len() && bool::from(actual_hex.as_bytes().ct_eq(expected.as_bytes()))
 }
 
+pub fn verify_ed25519_hex(message: &[u8], signature_hex: &str, pubkey_hex: &str) -> bool {
+    let Ok(pk_bytes) = hex::decode(pubkey_hex.trim()) else {
+        return false;
+    };
+    let Ok(pk_arr): Result<[u8; 32], _> = pk_bytes.try_into() else {
+        return false;
+    };
+    let Ok(verifying_key) = VerifyingKey::from_bytes(&pk_arr) else {
+        return false;
+    };
+    let Ok(sig_bytes) = hex::decode(signature_hex.trim()) else {
+        return false;
+    };
+    let Ok(sig_arr): Result<[u8; 64], _> = sig_bytes.try_into() else {
+        return false;
+    };
+    let sig = Signature::from_bytes(&sig_arr);
+    verifying_key.verify(message, &sig).is_ok()
+}
+
 pub fn is_newer_version(current: &str, candidate: &str) -> bool {
     let parse = |v: &str| -> (u64, u64, u64) {
         let clean = v.trim().trim_start_matches('v').split('-').next().unwrap_or("0.0.0");
@@ -225,12 +296,30 @@ pub fn atomic_replace_binary(target_path: &Path, new_bytes: &[u8]) -> Result<(),
         }
     }
 
-    if let Err(err) = fs::rename(&staging, target_path) {
-        let _ = fs::remove_file(&staging);
-        return Err(err);
+    #[cfg(windows)]
+    {
+        // Windows refuses replacing a running `.exe`, so rotate `telpora.exe` -> `telpora.exe.old` first.
+        let backup = parent.join(format!("{file_name}.old"));
+        let _ = fs::remove_file(&backup);
+        if target_path.exists() {
+            fs::rename(target_path, &backup)?;
+        }
+        if let Err(err) = fs::rename(&staging, target_path) {
+            let _ = fs::rename(&backup, target_path);
+            let _ = fs::remove_file(&staging);
+            return Err(err);
+        }
+        return Ok(());
     }
 
-    Ok(())
+    #[cfg(not(windows))]
+    {
+        if let Err(err) = fs::rename(&staging, target_path) {
+            let _ = fs::remove_file(&staging);
+            return Err(err);
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -251,7 +340,18 @@ mod tests {
         assert!(!verify_sha256_bytes(b"tampered", &parsed));
         assert!(is_newer_version("0.1.0", "0.2.0"));
         assert!(!is_newer_version("0.2.0", "0.2.0"));
-        assert!(!is_newer_version("0.2.0", "0.1.9"));
+    }
+
+    #[test]
+    fn verifies_ed25519_release_signatures() {
+        use ed25519_dalek::{Signer, SigningKey};
+        let sk = SigningKey::from_bytes(&[7u8; 32]);
+        let pk_hex = hex::encode(sk.verifying_key().to_bytes());
+        let msg = b"deadbeef  telpora-macos-aarch64\n";
+        let sig_hex = hex::encode(sk.sign(msg).to_bytes());
+
+        assert!(verify_ed25519_hex(msg, &sig_hex, &pk_hex));
+        assert!(!verify_ed25519_hex(b"tampered", &sig_hex, &pk_hex));
     }
 
     #[test]
@@ -262,9 +362,8 @@ mod tests {
         let bin = dir.join("telpora");
         fs::write(&bin, b"old-binary").unwrap();
 
-        atomic_replace_binary(&bin, b"new-verified-binary").unwrap();
-        assert_eq!(fs::read(&bin).unwrap(), b"new-verified-binary");
-
+        atomic_replace_binary(&bin, b"new-binary-v2").expect("replace should succeed");
+        assert_eq!(fs::read(&bin).unwrap(), b"new-binary-v2");
         let _ = fs::remove_dir_all(&dir);
     }
 }

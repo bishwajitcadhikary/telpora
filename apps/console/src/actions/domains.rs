@@ -65,38 +65,9 @@ pub fn sanitize_error_page_html(raw: &str) -> String {
         return String::new();
     }
 
-    // Strip <script>...</script> blocks case-insensitively and inline javascript: URIs.
-    let mut cleaned = strip_tag_blocks(trimmed, "script");
-    cleaned = strip_tag_blocks(&cleaned, "iframe");
-    cleaned = cleaned
-        .replace("javascript:", "")
-        .replace("JAVASCRIPT:", "")
-        .replace("onload=", "data-blocked-onload=")
-        .replace("onerror=", "data-blocked-onerror=")
-        .replace("onclick=", "data-blocked-onclick=");
+    let cleaned = ammonia::clean(trimmed);
 
     cleaned.chars().take(16_384).collect()
-}
-
-fn strip_tag_blocks(input: &str, tag: &str) -> String {
-    let lower = input.to_ascii_lowercase();
-    let open = format!("<{tag}");
-    let close = format!("</{tag}>");
-    let mut out = String::with_capacity(input.len());
-    let mut cursor = 0;
-
-    while let Some(start_rel) = lower[cursor..].find(&open) {
-        let start = cursor + start_rel;
-        out.push_str(&input[cursor..start]);
-        if let Some(end_rel) = lower[start..].find(&close) {
-            cursor = start + end_rel + close.len();
-        } else {
-            cursor = input.len();
-            break;
-        }
-    }
-    out.push_str(&input[cursor..]);
-    out
 }
 
 #[async_trait]
@@ -258,11 +229,12 @@ pub async fn can_issue_certificate(raw_domain: &str) -> laravel::Result<bool> {
         return Ok(true);
     }
 
-    // Subdomain under default tunnel domain with an active session.
+    // Subdomain under default tunnel domain with an active session OR offline webhook inbox enabled.
     if let Some(sub) = host.strip_suffix(&format!(".{tunnel_domain}"))
         && !sub.is_empty()
         && !sub.contains('.')
-        && TunnelSession::query()
+    {
+        if TunnelSession::query()
             .filter(
                 TunnelSession::subdomain.eq(sub)
                     & TunnelSession::custom_domain_id.is_null()
@@ -271,8 +243,21 @@ pub async fn can_issue_certificate(raw_domain: &str) -> laravel::Result<bool> {
             .first()
             .await?
             .is_some()
-    {
-        return Ok(true);
+        {
+            return Ok(true);
+        }
+        if crate::models::ReservedSubdomain::query()
+            .filter(
+                crate::models::ReservedSubdomain::subdomain.eq(sub)
+                    & crate::models::ReservedSubdomain::custom_domain_id.is_null()
+                    & crate::models::ReservedSubdomain::webhook_inbox_enabled.eq(true),
+            )
+            .first()
+            .await?
+            .is_some()
+        {
+            return Ok(true);
+        }
     }
 
     // Subdomain under a verified custom domain with an active session.

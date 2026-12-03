@@ -17,6 +17,16 @@ pub async fn try_capture_offline_request(
     req: Request<Body>,
     source_ip: &str,
 ) -> Result<Response<Body>, Request<Body>> {
+    // Never re-capture an inbox replay request (prevents infinite duplicate queue loops if tunnel drops mid-replay).
+    if req
+        .headers()
+        .get("x-telpora-inbox-replay")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v == "1")
+    {
+        return Err(req);
+    }
+
     let method = req.method().as_str().to_owned();
     let path = req.uri().path().to_owned();
     let query_string = req.uri().query().map(ToOwned::to_owned);

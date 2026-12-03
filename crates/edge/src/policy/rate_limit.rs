@@ -2,7 +2,13 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use redis::AsyncCommands;
+const ATOMIC_INCR_EXPIRE_LUA: &str = r#"
+local count = redis.call('INCR', KEYS[1])
+if count == 1 then
+    redis.call('EXPIRE', KEYS[1], tonumber(ARGV[1]))
+end
+return count
+"#;
 
 #[derive(Default)]
 pub struct RateLimiter {
@@ -31,10 +37,12 @@ impl RateLimiter {
             && let Ok(mut conn) = client.get_multiplexed_async_connection().await
         {
             let key = format!("telpora:ratelimit:tunnel:{session_id}:{window}");
-            if let Ok(count) = conn.incr::<_, _, u32>(&key, 1).await {
-                if count == 1 {
-                    let _: Result<(), _> = conn.expire(&key, 60).await;
-                }
+            if let Ok(count) = redis::Script::new(ATOMIC_INCR_EXPIRE_LUA)
+                .key(&key)
+                .arg(65_u64)
+                .invoke_async::<u32>(&mut conn)
+                .await
+            {
                 return if count <= limit_rpm { Ok(()) } else { Err(retry_after) };
             }
         }

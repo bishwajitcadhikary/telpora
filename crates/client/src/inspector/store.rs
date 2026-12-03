@@ -96,7 +96,7 @@ pub struct ActiveTunnelStatus {
     pub status: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum InspectorEvent {
     EntryCreated { entry: Box<TrafficEntry> },
@@ -109,7 +109,7 @@ pub enum InspectorEvent {
     BreakpointResolved { pause_id: String },
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct EntryFilter {
     pub q: Option<String>,
     pub method: Option<String>,
@@ -179,6 +179,23 @@ impl InspectorStore {
         self.tunnels.read().map(|g| g.clone()).unwrap_or_default()
     }
 
+    pub fn hydrate_entries(&self, mut entries: Vec<TrafficEntry>) {
+        if let Ok(mut guard) = self.entries.write() {
+            entries.truncate(self.max_entries);
+            guard.clear();
+            for entry in entries {
+                guard.push_back(entry);
+            }
+        }
+    }
+
+    pub fn export_recent_entries(&self, limit: usize) -> Vec<TrafficEntry> {
+        self.entries
+            .read()
+            .map(|g| g.iter().take(limit).cloned().collect())
+            .unwrap_or_default()
+    }
+
     pub fn decode_webhook(
         &self,
         path: &str,
@@ -241,9 +258,15 @@ impl InspectorStore {
             );
         }
 
-        match std::str::from_utf8(raw) {
+        let decoded_cow = match decompress_if_encoded(headers, raw, self.skip_body.max_size_bytes.max(4 * 1024 * 1024))
+        {
+            Ok(bytes) => bytes,
+            Err(reason) => return (None, Some(reason)),
+        };
+
+        match std::str::from_utf8(decoded_cow.as_ref()) {
             Ok(text) => (Some(text.to_owned()), None),
-            Err(_) => (None, Some(format!("Binary payload ({} bytes)", raw.len()))),
+            Err(_) => (None, Some(format!("Binary payload ({} bytes)", decoded_cow.len()))),
         }
     }
 
@@ -435,6 +458,45 @@ pub fn now_millis() -> u64 {
         .as_millis() as u64
 }
 
+fn decompress_if_encoded<'a>(
+    headers: &[(String, String)],
+    raw: &'a [u8],
+    max_decompressed_bytes: usize,
+) -> Result<std::borrow::Cow<'a, [u8]>, String> {
+    use std::io::Read;
+
+    let Some((_, enc_raw)) = headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("content-encoding")) else {
+        return Ok(std::borrow::Cow::Borrowed(raw));
+    };
+
+    let enc = enc_raw.split(',').next_back().unwrap_or("").trim().to_ascii_lowercase();
+
+    if enc.is_empty() || enc == "identity" {
+        return Ok(std::borrow::Cow::Borrowed(raw));
+    }
+
+    let limit = (max_decompressed_bytes as u64).saturating_add(1);
+    let mut out = Vec::new();
+    let decode_res: std::io::Result<usize> = match enc.as_str() {
+        "gzip" | "x-gzip" => flate2::read::GzDecoder::new(raw).take(limit).read_to_end(&mut out),
+        "deflate" => flate2::read::ZlibDecoder::new(raw).take(limit).read_to_end(&mut out),
+        "br" => brotli::Decompressor::new(raw, 4096).take(limit).read_to_end(&mut out),
+        "zstd" => match zstd::stream::read::Decoder::new(raw) {
+            Ok(dec) => dec.take(limit).read_to_end(&mut out),
+            Err(e) => Err(e),
+        },
+        _ => return Ok(std::borrow::Cow::Borrowed(raw)),
+    };
+
+    match decode_res {
+        Ok(_) if out.len() > max_decompressed_bytes => Err(format!(
+            "Decompressed {enc} payload exceeds {max_decompressed_bytes} byte limit"
+        )),
+        Ok(_) => Ok(std::borrow::Cow::Owned(out)),
+        Err(_) => Ok(std::borrow::Cow::Borrowed(raw)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -539,5 +601,51 @@ mod tests {
         let (body, skipped) = store.sanitize_body("/api", Some(200), &[], b"{\"ok\":true}");
         assert_eq!(body.as_deref(), Some("{\"ok\":true}"));
         assert!(skipped.is_none());
+    }
+
+    #[test]
+    fn decompresses_gzip_brotli_and_zstd_bodies_safely() {
+        use std::io::Write;
+        let store = InspectorStore::new(10, SkipBodyLogConfig::default(), DecoderRegistry::load_default());
+        let plain = br#"{"hello":"telpora","items":[1,2,3]}"#;
+
+        // Gzip
+        let mut gz_enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        gz_enc.write_all(plain).unwrap();
+        let gz_bytes = gz_enc.finish().unwrap();
+        let (body, skipped) = store.sanitize_body(
+            "/api/gz",
+            Some(200),
+            &[("Content-Encoding".into(), "gzip".into())],
+            &gz_bytes,
+        );
+        assert!(skipped.is_none());
+        assert_eq!(body.as_deref(), Some(std::str::from_utf8(plain).unwrap()));
+
+        // Brotli
+        let mut br_bytes = Vec::new();
+        {
+            let mut writer = brotli::CompressorWriter::new(&mut br_bytes, 4096, 4, 22);
+            writer.write_all(plain).unwrap();
+        }
+        let (body, skipped) = store.sanitize_body(
+            "/api/br",
+            Some(200),
+            &[("Content-Encoding".into(), "br".into())],
+            &br_bytes,
+        );
+        assert!(skipped.is_none());
+        assert_eq!(body.as_deref(), Some(std::str::from_utf8(plain).unwrap()));
+
+        // Zstd
+        let zstd_bytes = zstd::stream::encode_all(&plain[..], 1).unwrap();
+        let (body, skipped) = store.sanitize_body(
+            "/api/zstd",
+            Some(200),
+            &[("Content-Encoding".into(), "zstd".into())],
+            &zstd_bytes,
+        );
+        assert!(skipped.is_none());
+        assert_eq!(body.as_deref(), Some(std::str::from_utf8(plain).unwrap()));
     }
 }

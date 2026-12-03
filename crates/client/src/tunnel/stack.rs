@@ -19,6 +19,14 @@ pub struct CompiledStack {
 /// Compiles a validated `ProjectConfig` (`telpora.toml`) into protocol `TunnelSpec`s,
 /// local forwarding `TunnelRoutingMap`, and any embedded `StaticServerHandle`s.
 pub async fn compile_project_stack(project: &ProjectConfig, no_inbox_replay: bool) -> Result<CompiledStack, String> {
+    compile_project_stack_with_base_dir(project, no_inbox_replay, None).await
+}
+
+pub async fn compile_project_stack_with_base_dir(
+    project: &ProjectConfig,
+    no_inbox_replay: bool,
+    base_dir: Option<&Path>,
+) -> Result<CompiledStack, String> {
     project.validate().map_err(|e| e.to_string())?;
 
     let mut static_servers: Vec<StaticServerHandle> = Vec::new();
@@ -42,9 +50,20 @@ pub async fn compile_project_stack(project: &ProjectConfig, no_inbox_replay: boo
             continue;
         }
 
-        let effective_target = if Path::new(&tunnel_cfg.target).is_dir() {
+        let resolved_static_dir = {
+            let raw = Path::new(&tunnel_cfg.target);
+            if raw.is_absolute() {
+                raw.to_path_buf()
+            } else if let Some(base) = base_dir {
+                base.join(raw)
+            } else {
+                raw.to_path_buf()
+            }
+        };
+
+        let effective_target = if resolved_static_dir.is_dir() {
             let handle = start_static_server(StaticServerOptions {
-                root: Path::new(&tunnel_cfg.target).to_path_buf(),
+                root: resolved_static_dir,
                 spa: tunnel_cfg.spa,
                 dir_listing: tunnel_cfg.dir_listing,
             })

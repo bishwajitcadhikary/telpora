@@ -13,4 +13,4 @@ path = "src/main.rs"
 telpora-edge = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
-tracing-subscriber = { workspace = true }
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }

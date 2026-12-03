@@ -122,14 +122,35 @@ pub async fn authenticate_bearer(
     }
 
     let workspace = Workspace::find_or_fail(token.workspace_id).await?;
+    if workspace.owner_id != user.id {
+        let still_member = crate::models::WorkspaceMember::query()
+            .filter(
+                crate::models::WorkspaceMember::workspace_id.eq(workspace.id)
+                    & crate::models::WorkspaceMember::user_id.eq(user.id),
+            )
+            .first()
+            .await?
+            .is_some();
+        if !still_member {
+            return Ok(None);
+        }
+    }
     let plan = Plan::find_or_fail(workspace.plan_id).await?;
 
-    let ip = client_ip.map(ToOwned::to_owned);
-    update!(token {
-        last_used_at: Some(laravel::now()),
-        last_used_ip: ip,
-    })
-    .await?;
+    // Debounce last_used_at updates to at most once every 5 minutes to avoid write amplification.
+    let now_ts: Timestamp = laravel::now().into();
+    let should_touch = match token.last_used_at {
+        None => true,
+        Some(prev) => now_ts.as_second().saturating_sub(prev.as_second()) >= 300,
+    };
+    if should_touch {
+        let ip = client_ip.map(ToOwned::to_owned);
+        update!(token {
+            last_used_at: Some(laravel::now()),
+            last_used_ip: ip,
+        })
+        .await?;
+    }
 
     Ok(Some((token, user, workspace, plan)))
 }

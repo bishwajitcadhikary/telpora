@@ -171,12 +171,18 @@ pub async fn login(control_url_override: Option<&str>, client_name: Option<&str>
             DeviceFlowPollState::Pending => continue,
             DeviceFlowPollState::Approved { access_token } => {
                 config.control_url = control_url;
-                config.auth_token = access_token;
-                if let Err(err) = config.save() {
-                    eprintln!("error: failed to save credentials: {err}");
-                    return ExitCode::from(EXIT_RUNTIME_ERROR);
+                let in_keychain = match config.store_token(&access_token) {
+                    Ok(kc) => kc,
+                    Err(err) => {
+                        eprintln!("error: failed to save credentials: {err}");
+                        return ExitCode::from(EXIT_RUNTIME_ERROR);
+                    }
+                };
+                if in_keychain {
+                    println!("Authenticated. Credentials saved securely (OS Keychain + 0600 config).");
+                } else {
+                    println!("Authenticated. Credentials saved atomically with mode 0600.");
                 }
-                println!("Authenticated. Credentials saved with mode 0600.");
                 return ExitCode::from(EXIT_OK);
             }
             DeviceFlowPollState::Denied => {
@@ -204,8 +210,7 @@ pub fn logout() -> ExitCode {
         }
     };
 
-    config.auth_token.clear();
-    if let Err(err) = config.save() {
+    if let Err(err) = config.clear_token() {
         eprintln!("error: failed to update config: {err}");
         return ExitCode::from(EXIT_RUNTIME_ERROR);
     }
@@ -294,8 +299,7 @@ pub fn token_set(raw_token: &str) -> ExitCode {
         }
     };
 
-    config.auth_token = trimmed.to_owned();
-    if let Err(err) = config.save() {
+    if let Err(err) = config.store_token(trimmed) {
         eprintln!("error: failed to save token: {err}");
         return ExitCode::from(EXIT_RUNTIME_ERROR);
     }

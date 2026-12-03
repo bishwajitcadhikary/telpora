@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: write
+  packages: write
 
 jobs:
   build:
@@ -18,22 +19,27 @@ jobs:
             asset_name: telpora-macos-aarch64
             os: macos-14
             archive: tar.gz
+            use_zigbuild: false
           - target: x86_64-apple-darwin
             asset_name: telpora-macos-x86_64
-            os: macos-13
+            os: macos-14
             archive: tar.gz
+            use_zigbuild: false
           - target: x86_64-unknown-linux-musl
             asset_name: telpora-linux-x86_64
             os: ubuntu-latest
             archive: tar.gz
+            use_zigbuild: true
           - target: aarch64-unknown-linux-musl
             asset_name: telpora-linux-aarch64
             os: ubuntu-latest
             archive: tar.gz
+            use_zigbuild: true
           - target: x86_64-pc-windows-msvc
             asset_name: telpora-windows-x86_64.exe
             os: windows-latest
             archive: zip
+            use_zigbuild: false
 
     runs-on: ${{ matrix.os }}
     steps:
@@ -53,15 +59,18 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
-      - name: Install musl cross tools on Linux
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y musl-tools gcc-aarch64-linux-gnu
+      - name: Install cargo-zigbuild and Zig for static Linux musl cross builds
+        if: matrix.use_zigbuild == true
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-zigbuild,zig
+
+      - name: Build telpora-cli (zigbuild)
+        if: matrix.use_zigbuild == true
+        run: cargo zigbuild --release -p telpora-cli --target ${{ matrix.target }}
 
       - name: Build telpora-cli
-        env:
-          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: aarch64-linux-gnu-gcc
+        if: matrix.use_zigbuild == false
         run: cargo build --release -p telpora-cli --target ${{ matrix.target }}
 
       - name: Package Unix archive and raw binary
@@ -117,7 +126,7 @@ jobs:
         include:
           - os: macos-14
             target: aarch64-apple-darwin
-          - os: macos-13
+          - os: macos-14
             target: x86_64-apple-darwin
           - os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
@@ -141,6 +150,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libxdo-dev
+
+      - name: Install shared UI package dependencies
+        working-directory: packages/ui
+        run: npm ci
 
       - name: Build embedded Preact Local Inspector
         working-directory: apps/inspector
@@ -172,6 +185,12 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         with:
           projectPath: apps/desktop
           args: --target ${{ matrix.target }}
@@ -180,3 +199,43 @@ jobs:
           releaseName: "Telpora ${{ github.ref_name }}"
           releaseDraft: false
           prerelease: false
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push multi-arch telpora-console image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: infra/docker/console.dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/telpora-console:${{ github.ref_name }}
+            ghcr.io/${{ github.repository_owner }}/telpora-console:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build and push multi-arch telpora-edge image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: infra/docker/edge.dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/telpora-edge:${{ github.ref_name }}
+            ghcr.io/${{ github.repository_owner }}/telpora-edge:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

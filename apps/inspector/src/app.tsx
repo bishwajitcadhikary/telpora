@@ -141,7 +141,7 @@ export function App() {
         }
     };
 
-    const handleExport = async (format: 'curl' | 'httpie' | 'fetch' | 'har') => {
+    const handleExport = async (format: 'curl' | 'httpie' | 'fetch' | 'har' | 'pest' | 'reqwest') => {
         if (!selected) return;
         try {
             const text = await exportEntry(selected.id, format);
@@ -250,7 +250,7 @@ export function App() {
                                     >
                                         Edit &amp; Replay
                                     </button>
-                                    {(['curl', 'httpie', 'fetch', 'har'] as const).map((fmt) => (
+                                    {(['curl', 'httpie', 'fetch', 'har', 'pest', 'reqwest'] as const).map((fmt) => (
                                         <button
                                             key={fmt}
                                             type="button"

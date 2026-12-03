@@ -26,10 +26,10 @@
 	}
 }
 
-# 2. Wildcard Default Tunnel Domain (*.telpora.dev)
-*.{$TELPORA_TUNNEL_DOMAIN:telpora.dev} {
+# 2. Wildcard Default Tunnel Domain (*.telpora.dev) — DNS-01 wildcard cert (avoids Let's Encrypt 50 certs/week limit)
+*.{$TELPORA_TUNNEL_DOMAIN:telpora.dev}, {$TELPORA_TUNNEL_DOMAIN:telpora.dev} {
 	tls {
-		on_demand
+		dns {$TELPORA_CADDY_DNS_PROVIDER:cloudflare} {$TELPORA_CADDY_DNS_TOKEN}
 	}
 	reverse_proxy {$TELPORA_EDGE_UPSTREAM:127.0.0.1:8080} {
 		header_up X-Forwarded-Proto {scheme}

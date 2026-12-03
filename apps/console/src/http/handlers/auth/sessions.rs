@@ -31,22 +31,26 @@ pub async fn create() -> Page {
 
 pub async fn store(auth: Auth<User>, session: Session, Valid(form): Valid<LoginInput>) -> laravel::Result<Redirect> {
     let email = form.email.trim().to_lowercase();
+    let remember = form.remember.unwrap_or(false);
+    let user = auth.attempt(&email, &form.password).remember(remember).await?;
 
-    if let Some(existing) = User::query().filter(User::email.eq(&email)).first().await?
-        && existing.is_suspended()
-    {
+    if user.is_suspended() {
+        auth.logout().await?;
         return Err(InvalidInput::new()
             .with("email", "This account has been suspended.")
             .into());
     }
 
-    let remember = form.remember.unwrap_or(false);
-    let user = auth.attempt(&email, &form.password).remember(remember).await?;
-
     if user.has_two_factor_enabled() {
         auth.logout().await?;
+        let expires_at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() as i64
+            + 300;
         session.put("pending_2fa_user_id", user.id);
         session.put("pending_2fa_remember", remember);
+        session.put("pending_2fa_expires_at", expires_at);
         return Ok(Redirect::to("/two-factor-challenge"));
     }
 

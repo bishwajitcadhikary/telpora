@@ -186,6 +186,8 @@ export const stackStop = (id: string) => call<boolean>('stack_stop', { id });
 // ---------------------------------------------------------------------------
 
 export const cloudUsage = () => call<Record<string, unknown>>('cloud_usage');
+export const cloudTunnelsList = () => call<{ tunnels?: Record<string, unknown>[] }>('cloud_tunnels_list');
+export const cloudTunnelDisconnect = (id: string) => call<Record<string, unknown>>('cloud_tunnel_disconnect', { id });
 export const cloudSubdomainsList = () => call<Record<string, unknown>>('cloud_subdomains_list');
 export const cloudSubdomainsCreate = (subdomain: string) =>
     call<Record<string, unknown>>('cloud_subdomains_create', { subdomain });

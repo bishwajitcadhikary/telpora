@@ -197,15 +197,93 @@ async fn record_delivery_result(channel: &mut AlertChannel, last_error: Option<S
     Ok(())
 }
 
+fn is_disallowed_webhook_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let octets = v4.octets();
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_broadcast()
+                || v4.is_documentation()
+                || v4.is_multicast()
+                || v4.is_unspecified()
+                // Carrier-Grade NAT 100.64.0.0/10
+                || (octets[0] == 100 && (octets[1] & 0b1100_0000) == 64)
+                // Benchmarking 198.18.0.0/15
+                || (octets[0] == 198 && (octets[1] == 18 || octets[1] == 19))
+        }
+        std::net::IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return is_disallowed_webhook_ip(std::net::IpAddr::V4(mapped));
+            }
+            let seg0 = v6.segments()[0];
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                // Unique Local fc00::/7
+                || (seg0 & 0xfe00) == 0xfc00
+                // Link-local fe80::/10
+                || (seg0 & 0xffc0) == 0xfe80
+        }
+    }
+}
+
+pub async fn validate_and_resolve_webhook_url(raw_url: &str) -> Result<(String, std::net::SocketAddr), String> {
+    let parsed = url::Url::parse(raw_url.trim()).map_err(|_| "Webhook URL is invalid.".to_owned())?;
+    if !matches!(parsed.scheme(), "https" | "http") {
+        return Err("Webhook URL must use http:// or https://.".to_owned());
+    }
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| "Webhook URL must include a hostname.".to_owned())?
+        .trim_matches(['[', ']'])
+        .to_ascii_lowercase();
+    if host.is_empty() || host == "localhost" || host.ends_with(".localhost") || host.ends_with(".internal") {
+        return Err("Webhook URL cannot target localhost or internal hostnames.".to_owned());
+    }
+    let port = parsed
+        .port_or_known_default()
+        .ok_or_else(|| "Webhook URL has no port.".to_owned())?;
+
+    let allow_private = std::env::var("TELPORA_ALLOW_PRIVATE_WEBHOOKS")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        if !allow_private && is_disallowed_webhook_ip(ip) {
+            return Err("Webhook URL cannot target private, loopback, or link-local IP addresses.".to_owned());
+        }
+        return Ok((host, std::net::SocketAddr::new(ip, port)));
+    }
+
+    let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host.as_str(), port))
+        .await
+        .map_err(|e| format!("Failed resolving webhook host `{host}`: {e}"))?
+        .collect();
+    if addrs.is_empty() {
+        return Err(format!("Webhook host `{host}` did not resolve to any IP address."));
+    }
+    if !allow_private && addrs.iter().any(|a| is_disallowed_webhook_ip(a.ip())) {
+        return Err("Webhook URL resolves to a private, loopback, or link-local IP address.".to_owned());
+    }
+
+    Ok((host, addrs[0]))
+}
+
 async fn post_json_webhook(
     url: &str,
     body_json: &serde_json::Value,
     secret: Option<&str>,
     event: &str,
 ) -> Result<(), String> {
+    let (host, resolved_addr) = validate_and_resolve_webhook_url(url).await?;
     let body_bytes = serde_json::to_vec(body_json).map_err(|e| e.to_string())?;
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(10))
+        .connect_timeout(std::time::Duration::from_secs(5))
+        .redirect(reqwest::redirect::Policy::none())
+        .resolve(&host, resolved_addr)
         .build()
         .map_err(|e| e.to_string())?;
 

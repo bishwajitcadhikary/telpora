@@ -57,18 +57,24 @@ pub fn setup_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
                 show_workbench(app);
             }
             MENU_STOP_ALL => {
-                if let Some(state) = app.try_state::<AppState>() {
-                    state.tunnels.stop_all();
-                }
+                let app_handle = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Some(state) = app_handle.try_state::<AppState>() {
+                        let _ = state.tunnels_stop_all().await;
+                    }
+                });
             }
             MENU_INSTALL_CLI => {
                 let _ = cli_installer::install_bundled_cli();
             }
             MENU_QUIT => {
-                if let Some(state) = app.try_state::<AppState>() {
-                    state.tunnels.stop_all();
-                }
-                app.exit(0);
+                let app_handle = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Some(state) = app_handle.try_state::<AppState>() {
+                        state.shutdown_if_embedded().await;
+                    }
+                    app_handle.exit(0);
+                });
             }
             _ => {}
         })

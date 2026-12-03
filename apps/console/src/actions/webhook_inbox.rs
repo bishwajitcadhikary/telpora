@@ -80,6 +80,15 @@ pub async fn capture_offline_webhook(
         return Ok(CaptureOutcome::PayloadTooLarge { max_bytes });
     }
 
+    // Enforce per-workspace stored inbox cap (max 1,000 active deliveries) to prevent Postgres disk exhaustion.
+    let existing_count = WebhookInboxDelivery::query()
+        .filter(WebhookInboxDelivery::workspace_id.eq(workspace.id))
+        .count()
+        .await?;
+    if existing_count >= 1000 {
+        return Ok(CaptureOutcome::NotEnabled);
+    }
+
     let retention_hours = i64::from(limits.inbox_retention_hours.max(1));
     let delivery_id = laravel::str::uuid();
     let body_size = i32::try_from(body.len()).unwrap_or(i32::MAX);
@@ -139,6 +148,42 @@ pub async fn public_host_for_reserved(reserved: &ReservedSubdomain) -> laravel::
     Ok(format!("{}.{}", reserved.subdomain, domain))
 }
 
+async fn resolve_edge_base_url_for_host(host: &str) -> String {
+    let telpora = Telpora::current();
+    if let Ok(explicit) = std::env::var("TELPORA_INTERNAL_EDGE_URL")
+        && !explicit.trim().is_empty()
+    {
+        return explicit.trim().trim_end_matches('/').to_owned();
+    }
+
+    if let Ok(redis_url) = std::env::var("REDIS_URL")
+        && !redis_url.trim().is_empty()
+        && let Ok(client) = redis::Client::open(redis_url.trim())
+        && let Ok(mut conn) = client.get_multiplexed_async_connection().await
+        && let Ok(Some(node_id)) = redis::cmd("GET")
+            .arg(format!("telpora:route:http:{}", host.to_ascii_lowercase()))
+            .query_async::<Option<String>>(&mut conn)
+            .await
+        && let Ok(fields) = redis::cmd("HGETALL")
+            .arg(format!("telpora:edge:node:{node_id}"))
+            .query_async::<std::collections::HashMap<String, String>>(&mut conn)
+            .await
+        && let Some(addr) = fields.get("internal_url").or_else(|| fields.get("listen_addr"))
+        && !addr.trim().is_empty()
+    {
+        let trimmed = addr.trim().trim_end_matches('/');
+        if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+            return trimmed.to_owned();
+        }
+        return format!("http://{trimmed}");
+    }
+
+    if !telpora.embedded_edge {
+        return "http://edge:8080".to_owned();
+    }
+    format!("http://{}", telpora.edge_addr)
+}
+
 pub async fn replay_delivery(
     mut delivery: WebhookInboxDelivery,
     edge_base_url: Option<&str>,
@@ -148,10 +193,23 @@ pub async fn replay_delivery(
     };
     let host = public_host_for_reserved(&reserved).await?;
 
+    // Atomically mark as "replaying" when currently queued so concurrent workers cannot double-deliver.
+    if delivery.status == "queued" {
+        let claimed = laravel::db::default_connection()?
+            .query("UPDATE webhook_inbox_deliveries SET status = 'replaying' WHERE id = $1 AND status = 'queued'")
+            .bind(delivery.id)
+            .update()
+            .await?;
+        if claimed == 0 {
+            return Ok(delivery);
+        }
+    }
+
     let telpora = Telpora::current();
-    let edge_url = edge_base_url
-        .map(|s| s.trim_end_matches('/').to_owned())
-        .unwrap_or_else(|| format!("http://{}", telpora.edge_addr));
+    let edge_url = match edge_base_url {
+        Some(explicit) => explicit.trim_end_matches('/').to_owned(),
+        None => resolve_edge_base_url_for_host(&host).await,
+    };
 
     let path = if delivery.path.starts_with('/') {
         delivery.path.clone()
@@ -164,13 +222,21 @@ pub async fn replay_delivery(
     };
 
     let method = reqwest::Method::from_bytes(delivery.method.as_bytes()).unwrap_or(reqwest::Method::POST);
-    let client = reqwest::Client::new();
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .connect_timeout(std::time::Duration::from_secs(5))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|e| laravel::Error::msg(format!("failed building replay client: {e}")))?;
     let mut req = client
         .request(method, &target_url)
         .header("host", &host)
         .header("x-telpora-inbox-replay", "1")
         .header("x-telpora-delivery-id", delivery.id.to_string())
         .header("x-telpora-skip-warning", "1");
+    if !telpora.edge_secret.trim().is_empty() {
+        req = req.header("x-telpora-internal-secret", telpora.edge_secret.trim());
+    }
 
     for (k, v) in delivery.header_pairs() {
         if k.eq_ignore_ascii_case("host")
@@ -237,17 +303,10 @@ pub async fn replay_all_queued_for_subdomain(
 }
 
 pub async fn prune_expired_deliveries() -> laravel::Result<u64> {
-    let now_ts: laravel::time::Timestamp = laravel::now().into();
-    let expired = WebhookInboxDelivery::query()
-        .filter(WebhookInboxDelivery::expires_at.lt(now_ts))
-        .get()
+    let deleted = laravel::db::default_connection()?
+        .query("DELETE FROM webhook_inbox_deliveries WHERE expires_at < $1")
+        .bind(laravel::now())
+        .delete()
         .await?;
-
-    let mut count = 0_u64;
-    for row in expired {
-        row.delete().await?;
-        count += 1;
-    }
-
-    Ok(count)
+    Ok(deleted)
 }

@@ -17,9 +17,11 @@ impl VerifyDomainDns {
         };
         let workspace_id = domain.workspace_id;
         let domain_name = domain.domain.clone();
+        let previous_status = domain.dns_status.clone();
 
         let updated = domains::verify_domain_dns(domain).await?;
-        if updated.dns_status == "failed" {
+        // Only emit `domain.dns_failed` on state transition into `failed` (prevents repeated alert storms).
+        if updated.dns_status == "failed" && previous_status != "failed" {
             let reason = updated
                 .dns_failure_reason
                 .as_deref()

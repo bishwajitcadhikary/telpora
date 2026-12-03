@@ -9,7 +9,7 @@ async fn regions_and_client_latest_discovery_endpoints_work(app: Application) ->
     assert!(regions_json["default_region"].as_str().is_some());
     let list = regions_json["regions"].as_array().expect("regions array");
     assert!(!list.is_empty());
-    assert!(list[0]["edge_url"].as_str().unwrap_or("").contains("/_telpora/connect"));
+    assert!(list[0]["edge_url"].as_str().unwrap_or("").contains("/_telpora/control"));
     assert!(list[0]["ping_url"].as_str().unwrap_or("").contains("/_telpora/ping"));
 
     let ann = Announcement::factory()

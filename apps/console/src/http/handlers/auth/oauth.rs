@@ -82,6 +82,16 @@ pub async fn callback(auth: Auth<User>, session: Session, request: Request) -> l
         Ok(user) => {
             if current_uid.is_some() {
                 Ok(Redirect::to("/settings/security").with("status", format!("Linked {provider} account.")))
+            } else if user.has_two_factor_enabled() {
+                let expires_at = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs() as i64
+                    + 300;
+                session.put("pending_2fa_user_id", user.id);
+                session.put("pending_2fa_remember", false);
+                session.put("pending_2fa_expires_at", expires_at);
+                Ok(Redirect::to("/two-factor-challenge"))
             } else {
                 auth.login(&user).await?;
                 Ok(Redirect::to("/dashboard"))

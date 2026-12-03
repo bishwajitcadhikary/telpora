@@ -452,14 +452,16 @@ pub async fn create_alert_channel(
                 "A valid destination email address is required.",
             )));
         }
-    } else if !clean_url
-        .as_deref()
-        .is_some_and(|u| u.starts_with("https://") || u.starts_with("http://"))
-    {
-        return Ok(Err(ResourceError::validation(
-            "webhook_url",
-            "A valid http(s):// webhook URL is required.",
-        )));
+    } else {
+        let Some(ref target_url) = clean_url else {
+            return Ok(Err(ResourceError::validation(
+                "webhook_url",
+                "A valid http(s):// webhook URL is required.",
+            )));
+        };
+        if let Err(msg) = alerts::validate_and_resolve_webhook_url(target_url).await {
+            return Ok(Err(ResourceError::validation("webhook_url", msg)));
+        }
     }
 
     let valid_events: Vec<String> = events

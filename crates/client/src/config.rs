@@ -205,25 +205,44 @@ impl GlobalConfig {
     }
 
     pub fn save_to(&self, path: &Path) -> Result<(), ConfigError> {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-
         let body = toml::to_string_pretty(self)?;
-        fs::write(path, body)?;
-
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
-        }
-
+        crate::daemon::write_private_file_atomic(path, body.as_bytes()).map_err(std::io::Error::other)?;
         Ok(())
     }
 
     pub fn save(&self) -> Result<(), ConfigError> {
         let path = Self::default_path()?;
         self.save_to(&path)
+    }
+
+    /// Saves the API token securely: stores in OS Keychain in release builds
+    /// (with atomic `0o600` file fallback for headless Linux CI or `TELPORA_DISABLE_KEYCHAIN=1`).
+    pub fn store_token(&mut self, token: &str) -> Result<bool, ConfigError> {
+        let trimmed = token.trim();
+        let stored_in_keychain = if keychain_enabled() {
+            keychain_entry().and_then(|e| e.set_password(trimmed)).is_ok()
+        } else {
+            false
+        };
+
+        if stored_in_keychain && !cfg!(debug_assertions) && std::env::var("TELPORA_INSECURE_TOKEN_FILE").is_err() {
+            self.auth_token.clear();
+        } else {
+            self.auth_token = trimmed.to_owned();
+        }
+        self.save()?;
+        Ok(stored_in_keychain)
+    }
+
+    /// Clears the API token from both OS Keychain and `config.toml`.
+    pub fn clear_token(&mut self) -> Result<(), ConfigError> {
+        if keychain_enabled()
+            && let Ok(entry) = keychain_entry()
+        {
+            let _ = entry.delete_credential();
+        }
+        self.auth_token.clear();
+        self.save()
     }
 
     pub fn resolved_token(&self) -> Option<String> {
@@ -234,11 +253,19 @@ impl GlobalConfig {
         }
 
         let trimmed = self.auth_token.trim();
-        if trimmed.is_empty() {
-            None
-        } else {
-            Some(trimmed.to_owned())
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_owned());
         }
+
+        if keychain_enabled()
+            && let Ok(entry) = keychain_entry()
+            && let Ok(secret) = entry.get_password()
+            && !secret.trim().is_empty()
+        {
+            return Some(secret.trim().to_owned());
+        }
+
+        None
     }
 
     pub fn resolved_control_url(&self, cli_override: Option<&str>) -> String {
@@ -256,6 +283,27 @@ impl GlobalConfig {
 
         self.control_url.trim().trim_end_matches('/').to_owned()
     }
+}
+
+fn keychain_enabled() -> bool {
+    if std::env::var("TELPORA_DISABLE_KEYCHAIN")
+        .ok()
+        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+    {
+        return false;
+    }
+    // Isolated config dirs (e.g., tests or custom CI profiles) should not touch the global OS Keychain.
+    if std::env::var("TELPORA_CONFIG_DIR")
+        .ok()
+        .is_some_and(|v| !v.trim().is_empty())
+    {
+        return false;
+    }
+    true
+}
+
+fn keychain_entry() -> Result<keyring::Entry, keyring::Error> {
+    keyring::Entry::new("io.telpora.cli", "auth_token")
 }
 
 pub fn mask_token(token: &str) -> String {
@@ -380,7 +428,8 @@ impl ProjectConfig {
             path: path.display().to_string(),
             source,
         })?;
-        let parsed: Self = toml::from_str(&raw).map_err(|source| ProjectConfigError::Parse {
+        let expanded = interpolate_env_vars(&raw);
+        let parsed: Self = toml::from_str(&expanded).map_err(|source| ProjectConfigError::Parse {
             path: path.display().to_string(),
             source,
         })?;
@@ -468,6 +517,15 @@ impl ProjectConfig {
 
         Ok(())
     }
+}
+
+fn interpolate_env_vars(raw: &str) -> String {
+    let re = regex::Regex::new(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}").expect("valid env var regex");
+    re.replace_all(raw, |caps: &regex::Captures<'_>| {
+        let var_name = &caps[1];
+        std::env::var(var_name).unwrap_or_else(|_| caps[0].to_owned())
+    })
+    .into_owned()
 }
 
 #[cfg(test)]
@@ -591,5 +649,20 @@ statuses = [304]
         assert_eq!(skip.max_size_bytes, 512 * 1024);
         assert_eq!(skip.extensions, vec![".js.map", ".woff2"]);
         assert_eq!(skip.statuses, vec![304]);
+    }
+
+    #[test]
+    fn interpolates_env_vars_in_telpora_toml() {
+        let key = "TELPORA_TEST_SUBDOMAIN_VAR";
+        // SAFETY: unique env var used exclusively by this test.
+        unsafe {
+            std::env::set_var(key, "billing-prod");
+        }
+        let expanded = interpolate_env_vars("subdomain = \"${TELPORA_TEST_SUBDOMAIN_VAR}\"\nkeep = \"${UNSET_VAR}\"");
+        assert!(expanded.contains("subdomain = \"billing-prod\""));
+        assert!(expanded.contains("keep = \"${UNSET_VAR}\""));
+        unsafe {
+            std::env::remove_var(key);
+        }
     }
 }

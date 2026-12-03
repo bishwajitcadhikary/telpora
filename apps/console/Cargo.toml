@@ -14,11 +14,12 @@ name = "telpora-console"
 path = "src/main.rs"
 
 [dependencies]
+ammonia = "4"
 async-trait = { workspace = true }
 base64 = "0.22"
 hex = { workspace = true }
 hickory-resolver = { workspace = true }
-laravel-rust = { version = "0.1", features = ["database-postgres", "redis", "sqs"] }
+laravel-rust = { version = "0.1", features = ["database-postgres", "redis", "sqs", "ses", "opentelemetry"] }
 mimalloc = "0.1"
 rand = { workspace = true }
 redis = { workspace = true }

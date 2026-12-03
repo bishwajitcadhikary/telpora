@@ -25,6 +25,19 @@ pub async fn challenge_show() -> Page {
     inertia::render("auth/two-factor-challenge", props! {})
 }
 
+fn reject_if_impersonating(session: &Session, action: &str) -> laravel::Result<()> {
+    if session.get::<i64>("impersonator_user_id").is_some() {
+        return Err(laravel::Error::new(
+            laravel::http::StatusCode::FORBIDDEN,
+            std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!("Cannot {action} while impersonating a user."),
+            ),
+        ));
+    }
+    Ok(())
+}
+
 pub async fn challenge_verify(
     auth: Auth<User>,
     session: Session,
@@ -33,11 +46,29 @@ pub async fn challenge_verify(
     let Some(user_id) = session.get::<i64>("pending_2fa_user_id") else {
         return Ok(Redirect::to("/login"));
     };
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+    if let Some(expires_at) = session.get::<i64>("pending_2fa_expires_at")
+        && now_secs > expires_at
+    {
+        session.forget("pending_2fa_user_id");
+        session.forget("pending_2fa_remember");
+        session.forget("pending_2fa_expires_at");
+        return Ok(Redirect::to("/login").with("status", "Two-factor challenge expired. Please sign in again."));
+    }
     let remember = session.get::<bool>("pending_2fa_remember").unwrap_or(false);
 
     let Some(user) = User::find(user_id).await? else {
         return Ok(Redirect::to("/login"));
     };
+    if user.is_suspended() {
+        session.forget("pending_2fa_user_id");
+        session.forget("pending_2fa_remember");
+        session.forget("pending_2fa_expires_at");
+        return Ok(Redirect::to("/login").with("status", "This account has been suspended."));
+    }
 
     if !two_factor::verify_challenge(user.clone(), &input.code).await? {
         return Err(InvalidInput::new()
@@ -47,12 +78,14 @@ pub async fn challenge_verify(
 
     session.forget("pending_2fa_user_id");
     session.forget("pending_2fa_remember");
+    session.forget("pending_2fa_expires_at");
     auth.login(&user).remember(remember).await?;
 
     Ok(Redirect::intended(dashboard::index, ()))
 }
 
 pub async fn provision(Authenticated(user): Authenticated<User>, session: Session) -> laravel::Result<Redirect> {
+    reject_if_impersonating(&session, "modify 2FA")?;
     let prov = two_factor::begin_provisioning(&user)?;
     session.put("pending_totp_secret", prov.secret_base32);
     session.put("pending_totp_otpauth", prov.otpauth_url);
@@ -64,6 +97,7 @@ pub async fn confirm(
     session: Session,
     Valid(input): Valid<ConfirmTwoFactorInput>,
 ) -> laravel::Result<Redirect> {
+    reject_if_impersonating(&session, "confirm 2FA")?;
     let Some(secret) = session.get::<String>("pending_totp_secret") else {
         return Err(InvalidInput::new()
             .with("code", "Start 2FA setup first before confirming.")
@@ -83,21 +117,14 @@ pub async fn confirm(
 }
 
 pub async fn regenerate_codes(Authenticated(user): Authenticated<User>, session: Session) -> laravel::Result<Redirect> {
+    reject_if_impersonating(&session, "regenerate 2FA recovery codes")?;
     let codes = two_factor::regenerate_recovery_codes(user).await?;
     session.put("fresh_recovery_codes", codes);
     Ok(Redirect::to("/settings/security").with("status", "Generated 8 new single-use recovery codes."))
 }
 
 pub async fn disable(Authenticated(user): Authenticated<User>, session: Session) -> laravel::Result<Redirect> {
-    if session.get::<i64>("impersonator_user_id").is_some() {
-        return Err(laravel::Error::new(
-            laravel::http::StatusCode::FORBIDDEN,
-            std::io::Error::new(
-                std::io::ErrorKind::PermissionDenied,
-                "Cannot disable 2FA while impersonating a user.",
-            ),
-        ));
-    }
+    reject_if_impersonating(&session, "disable 2FA")?;
     two_factor::disable_two_factor(user).await?;
     session.forget("pending_totp_secret");
     session.forget("pending_totp_otpauth");

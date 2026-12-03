@@ -56,6 +56,10 @@ jobs:
           npm ci
           npm run build
 
+      - name: Install shared UI package dependencies
+        working-directory: packages/ui
+        run: npm ci
+
       - name: Check and build Tauri Desktop frontend
         working-directory: apps/desktop
         run: |

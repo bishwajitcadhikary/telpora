@@ -7,6 +7,7 @@ pub mod custom_domain_verifications;
 pub mod custom_domains;
 pub mod dashboard;
 pub mod device_authorizations;
+pub mod health;
 pub mod internal;
 pub mod reserved_subdomains;
 pub mod reserved_tcp_ports;

@@ -8,9 +8,56 @@ use telpora_client::tunnel::manager::{
 
 use crate::state::AppState;
 
+fn is_sensitive_static_path(raw: &str) -> Result<(), String> {
+    let candidate = PathBuf::from(raw);
+    let canonical = std::fs::canonicalize(&candidate).unwrap_or(candidate);
+
+    if let Some(home) = dirs::home_dir() {
+        let canonical_home = std::fs::canonicalize(&home).unwrap_or(home);
+        if canonical == canonical_home {
+            return Err("Refusing to expose your entire home directory via a static tunnel.".to_owned());
+        }
+        for sensitive in [".ssh", ".aws", ".gnupg", ".kube", ".docker", ".config/telpora"] {
+            let restricted = canonical_home.join(sensitive);
+            if canonical == restricted || canonical.starts_with(&restricted) {
+                return Err(format!(
+                    "Refusing to expose sensitive directory `{}` via a static tunnel.",
+                    canonical.display()
+                ));
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    {
+        for root in ["/", "/etc", "/var", "/private/etc", "/System", "/Library", "/root"] {
+            let p = PathBuf::from(root);
+            if canonical == p || (root != "/" && canonical.starts_with(&p)) {
+                return Err(format!(
+                    "Refusing to expose system directory `{}` via a static tunnel.",
+                    canonical.display()
+                ));
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        let upper = canonical.to_string_lossy().to_ascii_uppercase();
+        if upper == "C:\\" || upper.starts_with("C:\\WINDOWS") || upper.starts_with("C:\\PROGRAMDATA") {
+            return Err(format!(
+                "Refusing to expose system directory `{}` via a static tunnel.",
+                canonical.display()
+            ));
+        }
+    }
+
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn tunnels_list(state: State<'_, AppState>) -> Result<Vec<ManagedTunnelSnapshot>, String> {
-    Ok(state.tunnels.list())
+    state.tunnels_list().await
 }
 
 #[tauri::command]
@@ -18,7 +65,7 @@ pub async fn tunnels_start_http(
     state: State<'_, AppState>,
     req: StartHttpTunnelRequest,
 ) -> Result<ManagedTunnelSnapshot, String> {
-    state.tunnels.start_http(req).await
+    state.tunnels_start_http(req).await
 }
 
 #[tauri::command]
@@ -26,7 +73,7 @@ pub async fn tunnels_start_tcp(
     state: State<'_, AppState>,
     req: StartTcpTunnelRequest,
 ) -> Result<ManagedTunnelSnapshot, String> {
-    state.tunnels.start_tcp(req).await
+    state.tunnels_start_tcp(req).await
 }
 
 #[tauri::command]
@@ -34,18 +81,18 @@ pub async fn tunnels_start_static_folder(
     state: State<'_, AppState>,
     req: StartStaticFolderRequest,
 ) -> Result<ManagedTunnelSnapshot, String> {
-    state.tunnels.start_static_folder(req).await
+    is_sensitive_static_path(&req.folder_path)?;
+    state.tunnels_start_static_folder(req).await
 }
 
 #[tauri::command]
 pub async fn tunnels_stop(state: State<'_, AppState>, id: String) -> Result<bool, String> {
-    Ok(state.tunnels.stop(&id))
+    state.tunnels_stop(&id).await
 }
 
 #[tauri::command]
 pub async fn tunnels_stop_all(state: State<'_, AppState>) -> Result<(), String> {
-    state.tunnels.stop_all();
-    Ok(())
+    state.tunnels_stop_all().await
 }
 
 #[tauri::command]

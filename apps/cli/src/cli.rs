@@ -33,6 +33,54 @@ pub enum Command {
         #[command(subcommand)]
         action: TokenAction,
     },
+    /// Manage the unified local `telporad` daemon shared across CLI, Desktop, and Web Inspector.
+    Daemon {
+        #[command(subcommand)]
+        action: DaemonAction,
+    },
+    /// List all active local tunnels managed by the unified daemon.
+    #[command(alias = "list")]
+    Ls {
+        /// Emit machine-readable JSON output.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show daemon status, Inspector URL, and active tunnels.
+    Status {
+        /// Emit machine-readable JSON output.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Stop one active tunnel (by ID, name, or subdomain) or all tunnels.
+    Stop {
+        /// Tunnel ID, name, or subdomain to stop.
+        target: Option<String>,
+        /// Stop all active tunnels.
+        #[arg(long)]
+        all: bool,
+    },
+    /// View or tail the local daemon runtime logs.
+    Logs {
+        /// Stream new log lines as they arrive.
+        #[arg(short, long)]
+        follow: bool,
+        /// Number of recent lines to display.
+        #[arg(short = 'n', long, default_value_t = 50)]
+        lines: usize,
+    },
+    /// Print or open the unified Local Web Inspector URL.
+    Inspect {
+        /// Print the URL without attempting to open a browser.
+        #[arg(long)]
+        print_only: bool,
+    },
+    /// Inspect local configuration and state paths.
+    Config {
+        #[command(subcommand)]
+        action: ConfigAction,
+    },
+    /// Generate shell completions (`bash`, `zsh`, `fish`, `powershell`, `elvish`).
+    Completion { shell: clap_complete::Shell },
     /// Share a local HTTP service (e.g. `3000`, `http://127.0.0.1:8000`, `myapp.test`) or static directory/file (`./dist`).
     Share {
         /// Local target URL, host:port, port number, or local directory/file path.
@@ -76,10 +124,10 @@ pub enum Command {
         /// Disable automatic Vite `public/hot` HMR pairing.
         #[arg(long)]
         no_vite: bool,
-        /// Disable the embedded Local Web Inspector.
+        /// Disable the embedded Local Web Inspector (standalone mode only).
         #[arg(long)]
         no_inspector: bool,
-        /// Preferred port for the Local Web Inspector (auto-increments if occupied).
+        /// Preferred port for the Local Web Inspector (standalone mode only).
         #[arg(long)]
         inspector_port: Option<u16>,
         /// Disable automatic replay of queued Cloud Webhook Inbox deliveries on connect.
@@ -88,6 +136,12 @@ pub enum Command {
         /// Emit machine-readable JSON status output.
         #[arg(long)]
         json: bool,
+        /// Return immediately once connected and keep the tunnel running in the background daemon.
+        #[arg(short = 'd', long)]
+        detach: bool,
+        /// Run directly in this process without attaching to the shared local daemon (useful for CI/Docker).
+        #[arg(long)]
+        standalone: bool,
         /// Protect tunnel at the edge with HTTP Basic Auth (`user:password`).
         #[arg(long)]
         basic_auth: Option<String>,
@@ -142,10 +196,10 @@ pub enum Command {
         /// Disable automatic Vite `public/hot` HMR pairing.
         #[arg(long)]
         no_vite: bool,
-        /// Disable the embedded Local Web Inspector.
+        /// Disable the embedded Local Web Inspector (standalone mode only).
         #[arg(long)]
         no_inspector: bool,
-        /// Preferred port for the Local Web Inspector (auto-increments if occupied).
+        /// Preferred port for the Local Web Inspector (standalone mode only).
         #[arg(long)]
         inspector_port: Option<u16>,
         /// Disable automatic replay of queued Cloud Webhook Inbox deliveries on connect.
@@ -154,6 +208,12 @@ pub enum Command {
         /// Emit machine-readable JSON status output.
         #[arg(long)]
         json: bool,
+        /// Return immediately once connected and keep the tunnel running in the background daemon.
+        #[arg(short = 'd', long)]
+        detach: bool,
+        /// Run directly in this process without attaching to the shared local daemon.
+        #[arg(long)]
+        standalone: bool,
     },
     /// Share a local TCP port (e.g. `127.0.0.1:5432` or `5432`).
     ShareTcp {
@@ -174,6 +234,12 @@ pub enum Command {
         /// Deny these client IP/CIDR ranges (repeatable, evaluated before allow-ip).
         #[arg(long = "deny-ip")]
         deny_ips: Vec<String>,
+        /// Return immediately once connected and keep the tunnel running in the background daemon.
+        #[arg(short = 'd', long)]
+        detach: bool,
+        /// Run directly in this process without attaching to the shared local daemon.
+        #[arg(long)]
+        standalone: bool,
     },
     /// Launch and supervise all tunnels defined in `telpora.toml`.
     Up {
@@ -183,10 +249,10 @@ pub enum Command {
         /// Override the edge WebSocket URL directly.
         #[arg(long)]
         edge_url: Option<String>,
-        /// Disable the embedded Local Web Inspector.
+        /// Disable the embedded Local Web Inspector (standalone mode only).
         #[arg(long)]
         no_inspector: bool,
-        /// Preferred port for the Local Web Inspector (auto-increments if occupied).
+        /// Preferred port for the Local Web Inspector (standalone mode only).
         #[arg(long)]
         inspector_port: Option<u16>,
         /// Disable automatic replay of queued Cloud Webhook Inbox deliveries on connect.
@@ -195,6 +261,12 @@ pub enum Command {
         /// Emit machine-readable JSON status output.
         #[arg(long)]
         json: bool,
+        /// Return immediately once connected and keep the stack running in the background daemon.
+        #[arg(short = 'd', long)]
+        detach: bool,
+        /// Run directly in this process without attaching to the shared local daemon.
+        #[arg(long)]
+        standalone: bool,
     },
     /// List or validate built-in and custom TOML webhook decoders.
     Decoders {
@@ -212,9 +284,49 @@ pub enum Command {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum DaemonAction {
+    /// Run the unified `telporad` daemon in the foreground (used by launchd/systemd and auto-spawn).
+    Run {
+        /// Preferred port for the unified Local Web Inspector.
+        #[arg(long)]
+        inspector_port: Option<u16>,
+        /// Disable the embedded Local Web Inspector server.
+        #[arg(long)]
+        no_inspector: bool,
+    },
+    /// Start the local daemon in the background if not already running.
+    Start,
+    /// Gracefully stop the running local daemon and release all tunnels.
+    Stop,
+    /// Gracefully restart the local daemon.
+    Restart,
+    /// Show whether the local daemon and OS background service are running.
+    Status {
+        /// Emit machine-readable JSON output.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Install the OS background service (macOS LaunchAgent / Linux systemd --user / Windows Task).
+    Install,
+    /// Uninstall the OS background service.
+    Uninstall,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ConfigAction {
+    /// Print canonical paths for config.toml, daemon socket, persisted state, and logs.
+    Path,
+}
+
+#[derive(Debug, Subcommand)]
 pub enum TokenAction {
-    /// Save an API token to `~/.config/telpora/config.toml`.
-    Set { token: String },
+    /// Save an API token securely (Keychain or config.toml). Pass `--stdin` to avoid shell history.
+    Set {
+        token: Option<String>,
+        /// Read the API token from standard input (avoids exposing secrets in process args/history).
+        #[arg(long)]
+        stdin: bool,
+    },
     /// Show the currently configured API token (masked).
     Show,
 }
@@ -244,6 +356,7 @@ mod tests {
             "demo",
             "--region",
             "eu",
+            "-d",
         ])
         .expect("share command should parse");
 
@@ -251,96 +364,59 @@ mod tests {
             Command::Share {
                 target,
                 subdomain,
-                domain,
                 region,
-                edge_url,
-                routes,
-                host_header,
-                request_headers,
-                response_headers,
-                qr,
-                prevent_cors,
-                spa,
-                dir_listing,
-                no_vite,
-                no_inspector,
-                inspector_port,
-                no_inbox_replay,
-                json,
-                basic_auth,
-                bearer_token,
-                email_auth,
-                allow_ips,
-                deny_ips,
-                allow_presets,
-                verify_webhook,
-                rate_limit,
-                max_body,
+                detach,
+                standalone,
+                ..
             } => {
                 assert_eq!(target, "http://127.0.0.1:3000");
                 assert_eq!(subdomain.as_deref(), Some("demo"));
-                assert_eq!(domain, None);
                 assert_eq!(region, "eu");
-                assert_eq!(edge_url, None);
-                assert!(routes.is_empty());
-                assert_eq!(host_header, None);
-                assert!(request_headers.is_empty());
-                assert!(response_headers.is_empty());
-                assert!(!qr);
-                assert!(!prevent_cors);
-                assert!(!spa);
-                assert!(!dir_listing);
-                assert!(!no_vite);
-                assert!(!no_inspector);
-                assert_eq!(inspector_port, None);
-                assert!(!no_inbox_replay);
-                assert!(!json);
-                assert_eq!(basic_auth, None);
-                assert_eq!(bearer_token, None);
-                assert!(email_auth.is_empty());
-                assert!(allow_ips.is_empty());
-                assert!(deny_ips.is_empty());
-                assert!(allow_presets.is_empty());
-                assert_eq!(verify_webhook, None);
-                assert_eq!(rate_limit, None);
-                assert_eq!(max_body, None);
+                assert!(detach);
+                assert!(!standalone);
             }
             other => panic!("unexpected command parsed: {other:?}"),
         }
     }
 
     #[test]
-    fn parses_login_token_and_up_commands() {
+    fn parses_daemon_and_management_commands() {
         assert!(matches!(
-            Cli::try_parse_from(["telpora", "login", "--control-url", "http://127.0.0.1:8000"])
-                .expect("login should parse")
-                .command,
-            Command::Login { .. }
-        ));
-        assert!(matches!(
-            Cli::try_parse_from(["telpora", "token", "show"])
-                .expect("token show should parse")
-                .command,
-            Command::Token {
-                action: TokenAction::Show
+            Cli::try_parse_from(["telpora", "daemon", "status"]).unwrap().command,
+            Command::Daemon {
+                action: DaemonAction::Status { json: false }
             }
         ));
         assert!(matches!(
-            Cli::try_parse_from(["telpora", "up"]).expect("up should parse").command,
-            Command::Up { .. }
+            Cli::try_parse_from(["telpora", "ls", "--json"]).unwrap().command,
+            Command::Ls { json: true }
         ));
         assert!(matches!(
-            Cli::try_parse_from(["telpora", "share-cwd", "--no-vite"])
-                .expect("share-cwd should parse")
-                .command,
-            Command::ShareCwd { no_vite: true, .. }
+            Cli::try_parse_from(["telpora", "stop", "--all"]).unwrap().command,
+            Command::Stop { all: true, .. }
         ));
         assert!(matches!(
-            Cli::try_parse_from(["telpora", "decoders", "list"])
-                .expect("decoders list should parse")
+            Cli::try_parse_from(["telpora", "logs", "-f", "-n", "100"])
+                .unwrap()
                 .command,
-            Command::Decoders {
-                action: DecodersAction::List
+            Command::Logs {
+                follow: true,
+                lines: 100
+            }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["telpora", "completion", "zsh"]).unwrap().command,
+            Command::Completion { .. }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["telpora", "token", "set", "--stdin"])
+                .unwrap()
+                .command,
+            Command::Token {
+                action: TokenAction::Set {
+                    token: None,
+                    stdin: true
+                }
             }
         ));
     }

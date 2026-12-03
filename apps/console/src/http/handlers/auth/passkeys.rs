@@ -41,6 +41,13 @@ pub struct RenamePasskeyInput {
 }
 
 pub async fn register_start(Authenticated(user): Authenticated<User>, session: Session) -> laravel::Result<Response> {
+    if session.get::<i64>("impersonator_user_id").is_some() {
+        return Ok((
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "Cannot register passkeys while impersonating a user." })),
+        )
+            .into_response());
+    }
     let (ccr, reg_state) = passkeys::start_registration(&user).await?;
     if let Ok(serialized) = serde_json::to_string(&reg_state) {
         session.put("webauthn_reg_state", serialized);
@@ -54,6 +61,13 @@ pub async fn register_finish(
     session: Session,
     Json(raw): Json<Value>,
 ) -> laravel::Result<Response> {
+    if session.get::<i64>("impersonator_user_id").is_some() {
+        return Ok((
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "Cannot register passkeys while impersonating a user." })),
+        )
+            .into_response());
+    }
     let payload: PasskeyFinishRegPayload = serde_json::from_value(raw)
         .map_err(|e| laravel::Error::msg(format!("invalid passkey registration payload: {e}")))?;
 

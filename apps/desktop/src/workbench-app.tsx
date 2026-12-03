@@ -31,7 +31,7 @@ import {
     Shield,
     Sun,
 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { CommandPalette } from '@/components/command-palette';
 import { QrModal } from '@/components/qr-modal';
@@ -40,6 +40,8 @@ import {
     authLogout,
     authWhoami,
     breakpointsPaused,
+    cloudTunnelDisconnect,
+    cloudTunnelsList,
     copyToClipboard,
     inspectorList,
     inspectorReplay,
@@ -131,10 +133,54 @@ export function WorkbenchApp() {
 
     const [settings, setSettings] = useState<DesktopSettingsResponse>(DEFAULT_SETTINGS);
     const [profile, setProfile] = useState<AccountProfile | null>(null);
-    const [tunnels, setTunnels] = useState<ManagedTunnelSnapshot[]>([]);
+    const [localTunnels, setLocalTunnels] = useState<ManagedTunnelSnapshot[]>([]);
+    const [cloudTunnels, setCloudTunnels] = useState<ManagedTunnelSnapshot[]>([]);
     const [services, setServices] = useState<DiscoveredService[]>([]);
     const [entries, setEntries] = useState<TrafficEntry[]>([]);
     const [paused, setPaused] = useState<PausedRequest[]>([]);
+
+    const tunnels = useMemo(() => {
+        const localUrls = new Set(localTunnels.flatMap((t) => t.public_urls));
+        const remoteOnly = cloudTunnels.filter((ct) => !ct.public_urls.some((u) => localUrls.has(u)));
+        return [...localTunnels, ...remoteOnly];
+    }, [localTunnels, cloudTunnels]);
+
+    const refreshCloudTunnels = useCallback(async (hasToken: boolean) => {
+        if (!hasToken) {
+            setCloudTunnels([]);
+            return;
+        }
+        try {
+            const res = await cloudTunnelsList();
+            const rows = Array.isArray(res?.tunnels) ? res.tunnels : [];
+            const mapped: ManagedTunnelSnapshot[] = rows
+                .map((row) => {
+                    const id = String(row.id ?? '');
+                    const protocol = String(row.protocol ?? 'http');
+                    const publicUrl = String(row.public_url ?? '');
+                    const subdomain = row.subdomain ? String(row.subdomain) : '';
+                    const localTarget = String(row.local_target ?? '');
+                    const region = String(row.region ?? 'default');
+                    const connectedAt = row.connected_at ? Date.parse(String(row.connected_at)) : Date.now();
+                    return {
+                        id: `cloud:${id}`,
+                        name: subdomain || localTarget || 'CLI Tunnel',
+                        kind: protocol === 'tcp' ? 'cli-tcp' : 'cli',
+                        status: 'connected',
+                        region,
+                        public_urls: publicUrl ? [publicUrl] : [],
+                        local_target: localTarget,
+                        motd: null,
+                        last_error: null,
+                        started_at_ms: Number.isFinite(connectedAt) ? connectedAt : Date.now(),
+                    };
+                })
+                .filter((t) => t.id !== 'cloud:');
+            setCloudTunnels(mapped);
+        } catch {
+            // Keep last known cloud tunnels on transient network errors
+        }
+    }, []);
 
     const [paletteOpen, setPaletteOpen] = useState(false);
     const [quickShareOpen, setQuickShareOpen] = useState(false);
@@ -197,12 +243,13 @@ export function WorkbenchApp() {
             setSettings(cfg);
             applyTheme(cfg.desktop.theme);
             void refreshProfile(cfg.has_auth_token);
+            void refreshCloudTunnels(cfg.has_auth_token);
         }
-        setTunnels(t);
+        setLocalTunnels(t);
         setServices(s);
         setEntries(e);
         setPaused(p);
-    }, [refreshProfile]);
+    }, [refreshProfile, refreshCloudTunnels]);
 
     useEffect(() => {
         void refreshAll();
@@ -210,7 +257,13 @@ export function WorkbenchApp() {
 
     useEffect(() => {
         void refreshProfile(settings.has_auth_token);
-    }, [settings.has_auth_token, refreshProfile]);
+        void refreshCloudTunnels(settings.has_auth_token);
+        if (!settings.has_auth_token) return;
+        const timer = window.setInterval(() => {
+            void refreshCloudTunnels(true);
+        }, 5000);
+        return () => window.clearInterval(timer);
+    }, [settings.has_auth_token, refreshProfile, refreshCloudTunnels]);
 
     useEffect(() => {
         const themeMode: ThemeMode = settings?.desktop?.theme ?? 'system';
@@ -270,19 +323,19 @@ export function WorkbenchApp() {
         const unlisteners: (() => void)[] = [];
 
         async function setupListeners() {
-            const l1 = await listen<ManagedTunnelSnapshot[]>('telpora:tunnels', (ev) => {
-                if (!cancelled) setTunnels(ev.payload);
+            const l1 = await listen<ManagedTunnelSnapshot[]>('tunnels://updated', (ev) => {
+                if (!cancelled) setLocalTunnels(ev.payload);
             });
-            const l2 = await listen<unknown>('telpora:inspector', () => {
+            const l2 = await listen<unknown>('inspector://event', () => {
                 if (!cancelled) void refreshInspector();
             });
-            const l3 = await listen<unknown>('telpora:breakpoint', () => {
+            const l3 = await listen<unknown>('inspector://breakpoint-hit', () => {
                 if (!cancelled) void refreshInspector();
             });
             const l4 = await listen<string>('telpora:navigate', (ev) => {
                 if (!cancelled) navigateTo(ev.payload as WorkbenchViewId);
             });
-            const l5 = await listen('telpora:open-palette', () => {
+            const l5 = await listen('app://open-command-palette', () => {
                 if (!cancelled) setPaletteOpen(true);
             });
             const l6 = await listen<{ paths?: string[] }>('tauri://drag-drop', (ev) => {
@@ -307,7 +360,7 @@ export function WorkbenchApp() {
     async function handleShareFolder(folderPath: string) {
         try {
             const started = await tunnelsStartStaticFolder({ folder_path: folderPath, spa: true });
-            setTunnels((prev) => [...prev.filter((t) => t.id !== started.id), started]);
+            setLocalTunnels((prev) => [...prev.filter((t) => t.id !== started.id), started]);
             navigateTo('tunnels');
             flash(`Sharing folder ${started.name}`);
         } catch (err) {
@@ -326,7 +379,7 @@ export function WorkbenchApp() {
                           subdomain: svc.suggested_subdomain,
                           replay_inbox: true,
                       });
-            setTunnels((prev) => [...prev.filter((t) => t.id !== started.id), started]);
+            setLocalTunnels((prev) => [...prev.filter((t) => t.id !== started.id), started]);
             navigateTo('tunnels');
             flash(`Started tunnel for ${svc.name}`);
         } catch (err) {
@@ -335,13 +388,28 @@ export function WorkbenchApp() {
     }
 
     async function handleStopTunnel(id: string) {
+        if (id.startsWith('cloud:')) {
+            const remoteId = id.slice('cloud:'.length);
+            try {
+                await cloudTunnelDisconnect(remoteId);
+                setCloudTunnels((prev) => prev.filter((t) => t.id !== id));
+                flash('Disconnected CLI tunnel.');
+            } catch (err) {
+                flash(`Disconnect error: ${String(err)}`);
+            }
+            return;
+        }
         await tunnelsStop(id);
-        setTunnels((prev) => prev.filter((t) => t.id !== id));
+        setLocalTunnels((prev) => prev.filter((t) => t.id !== id));
     }
 
     async function handleStopAll() {
         await tunnelsStopAll();
-        setTunnels([]);
+        setLocalTunnels([]);
+        if (cloudTunnels.length > 0) {
+            await Promise.allSettled(cloudTunnels.map((t) => cloudTunnelDisconnect(t.id.slice('cloud:'.length))));
+            setCloudTunnels([]);
+        }
         flash('Stopped all active tunnels.');
     }
 
@@ -574,7 +642,7 @@ export function WorkbenchApp() {
                         recentPaths={settings.desktop.recent_stack_paths}
                         activeTunnels={tunnels}
                         onStackStarted={(started) =>
-                            setTunnels((prev) => [...prev.filter((t) => t.id !== started.id), started])
+                            setLocalTunnels((prev) => [...prev.filter((t) => t.id !== started.id), started])
                         }
                     />
                 )}
@@ -600,7 +668,7 @@ export function WorkbenchApp() {
                 initialTarget={quickSharePreset.target ?? '3000'}
                 initialSubdomain={quickSharePreset.subdomain ?? ''}
                 onStarted={(started) => {
-                    setTunnels((prev) => [...prev.filter((t) => t.id !== started.id), started]);
+                    setLocalTunnels((prev) => [...prev.filter((t) => t.id !== started.id), started]);
                     navigateTo('tunnels');
                     flash(`Started ${started.name}`);
                 }}

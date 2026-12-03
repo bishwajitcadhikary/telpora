@@ -1,13 +1,69 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use std::sync::atomic::Ordering;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::task::{Context, Poll};
+use std::time::Duration;
 
 use telpora_protocol::frame::{StreamKind, StreamOpenHeader, write_stream_header};
 use telpora_protocol::policy::TcpPolicyConfig;
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpListener;
-use tokio::sync::{oneshot, watch};
+use tokio::sync::{Semaphore, oneshot, watch};
 use uuid::Uuid;
 
 use crate::hub::ActiveSession;
+
+const MAX_CONCURRENT_TCP_CONNS: usize = 256;
+
+/// Wraps any AsyncRead + AsyncWrite stream and continuously meters read/write bytes into session atomics.
+pub(crate) struct CountingIo<T> {
+    inner: T,
+    bytes_in: Arc<AtomicU64>,
+    bytes_out: Arc<AtomicU64>,
+}
+
+impl<T> CountingIo<T> {
+    pub(crate) fn new(inner: T, bytes_in: Arc<AtomicU64>, bytes_out: Arc<AtomicU64>) -> Self {
+        Self {
+            inner,
+            bytes_in,
+            bytes_out,
+        }
+    }
+}
+
+impl<T: AsyncRead + Unpin> AsyncRead for CountingIo<T> {
+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
+        let before = buf.filled().len();
+        let res = Pin::new(&mut self.inner).poll_read(cx, buf);
+        let added = buf.filled().len().saturating_sub(before) as u64;
+        if added > 0 {
+            self.bytes_in.fetch_add(added, Ordering::Relaxed);
+        }
+        res
+    }
+}
+
+impl<T: AsyncWrite + Unpin> AsyncWrite for CountingIo<T> {
+    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
+        let res = Pin::new(&mut self.inner).poll_write(cx, buf);
+        if let Poll::Ready(Ok(n)) = &res
+            && *n > 0
+        {
+            self.bytes_out.fetch_add(*n as u64, Ordering::Relaxed);
+        }
+        res
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
+}
 
 pub struct TcpListenerHandle {
     pub port: u16,
@@ -46,6 +102,7 @@ pub async fn spawn_tcp_listener(
 
     let (session_tx, session_rx) = watch::channel(Some(session));
     let (shutdown_tx, mut shutdown_rx) = oneshot::channel::<()>();
+    let conn_limiter = Arc::new(Semaphore::new(MAX_CONCURRENT_TCP_CONNS));
 
     tokio::spawn(async move {
         loop {
@@ -54,8 +111,14 @@ pub async fn spawn_tcp_listener(
                     break;
                 }
                 accepted = listener.accept() => {
-                    let Ok((mut socket, peer_addr)) = accepted else {
-                        break;
+                    let (socket, peer_addr) = match accepted {
+                        Ok(pair) => pair,
+                        Err(err) => {
+                            // Never permanently kill the TCP listener on transient EMFILE/ECONNABORTED errors.
+                            tracing::warn!(port = bound_port, error = %err, "transient TCP accept error; backing off");
+                            tokio::time::sleep(Duration::from_millis(50)).await;
+                            continue;
+                        }
                     };
 
                     let peer_ip = normalize_ip(peer_addr.ip());
@@ -69,9 +132,17 @@ pub async fn spawn_tcp_listener(
                         continue;
                     };
 
+                    let Ok(permit) = Arc::clone(&conn_limiter).try_acquire_owned() else {
+                        drop(socket);
+                        continue;
+                    };
+
                     let key = tunnel_key.clone();
                     tokio::spawn(async move {
-                        let Ok(mut mux_stream) = active_session.mux.open_stream().await else {
+                        let _permit = permit;
+                        let Ok(Ok(mut mux_stream)) =
+                            tokio::time::timeout(Duration::from_secs(10), active_session.mux.open_stream()).await
+                        else {
                             return;
                         };
 
@@ -84,17 +155,20 @@ pub async fn spawn_tcp_listener(
                             },
                         };
 
-                        if write_stream_header(&mut mux_stream, &header).await.is_err() {
+                        if tokio::time::timeout(Duration::from_secs(10), write_stream_header(&mut mux_stream, &header))
+                            .await
+                            .map_or(true, |r| r.is_err())
+                        {
                             return;
                         }
 
-                        if let Ok((from_peer, from_mux)) =
-                            tokio::io::copy_bidirectional(&mut socket, &mut mux_stream).await
-                        {
-                            active_session.request_count.fetch_add(1, Ordering::Relaxed);
-                            active_session.bytes_in.fetch_add(from_peer, Ordering::Relaxed);
-                            active_session.bytes_out.fetch_add(from_mux, Ordering::Relaxed);
-                        }
+                        active_session.request_count.fetch_add(1, Ordering::Relaxed);
+                        let mut counted_socket = CountingIo::new(
+                            socket,
+                            Arc::clone(&active_session.bytes_in),
+                            Arc::clone(&active_session.bytes_out),
+                        );
+                        let _ = tokio::io::copy_bidirectional(&mut counted_socket, &mut mux_stream).await;
                     });
                 }
             }

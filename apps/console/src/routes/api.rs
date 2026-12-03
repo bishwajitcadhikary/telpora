@@ -14,10 +14,19 @@ pub fn routes(route: &mut Router) {
         .post("/v1/auth/device/poll", api::device_auth::poll)
         .middleware(Throttle::per_minute(30).bucket("device-poll"));
     route.get("/v1/whoami", api::whoami::show);
-    route.get("/v1/regions", api::regions::index);
-    route.get("/v1/client/latest", api::client_latest::show);
+    route
+        .get("/v1/regions", api::regions::index)
+        .middleware(Throttle::per_minute(120).bucket("api-regions"));
+    route
+        .get("/v1/client/latest", api::client_latest::show)
+        .middleware(Throttle::per_minute(120).bucket("api-client-latest"));
 
     route.get("/v1/usage", api::desktop_resources::usage);
+    route.get("/v1/tunnels", api::desktop_resources::list_tunnels);
+    route.delete(
+        "/v1/tunnels/{tunnel_session}",
+        api::desktop_resources::disconnect_tunnel,
+    );
 
     route.get("/v1/subdomains", api::desktop_resources::list_subdomains);
     route.post("/v1/subdomains", api::desktop_resources::create_subdomain);

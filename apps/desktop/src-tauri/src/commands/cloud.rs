@@ -17,6 +17,16 @@ pub async fn cloud_usage(state: State<'_, AppState>) -> Result<Value, String> {
     state.api_client()?.usage().await
 }
 
+#[tauri::command]
+pub async fn cloud_tunnels_list(state: State<'_, AppState>) -> Result<Value, String> {
+    state.api_client()?.list_tunnels().await
+}
+
+#[tauri::command]
+pub async fn cloud_tunnel_disconnect(state: State<'_, AppState>, id: String) -> Result<Value, String> {
+    state.api_client()?.disconnect_tunnel(&id).await
+}
+
 // ---------------------------------------------------------------------------
 // Reserved Subdomains
 // ---------------------------------------------------------------------------
