@@ -14,6 +14,7 @@ import {
     Bell,
     Cable,
     Check,
+    ChevronsUpDown,
     Globe,
     Globe2,
     Inbox,
@@ -22,12 +23,13 @@ import {
     LogOut,
     MailWarning,
     Network,
+    Plus,
     ShieldAlert,
     Terminal,
 } from 'lucide-react';
 import type { ReactNode } from 'react';
 
-import { type NavItem, PageShell } from '@/layouts/page-shell';
+import { type NavGroup, PageShell } from '@/layouts/page-shell';
 import type { SharedPageProps } from '@/types/models';
 
 interface Props {
@@ -37,16 +39,30 @@ interface Props {
     children: ReactNode;
 }
 
-const NAV_ITEMS: NavItem[] = [
-    { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
-    { href: '/tunnels', label: 'Tunnels', icon: Network },
-    { href: '/subdomains', label: 'Subdomains', icon: Globe },
-    { href: '/webhook-inbox', label: 'Inbox', icon: Inbox },
-    { href: '/domains', label: 'Domains', icon: Globe2 },
-    { href: '/tcp-ports', label: 'TCP Ports', icon: Cable },
-    { href: '/alerts', label: 'Alerts', icon: Bell },
-    { href: '/tokens', label: 'API Tokens', icon: KeyRound },
-    { href: '/device', label: 'CLI Login', icon: Terminal },
+const NAV_GROUPS: NavGroup[] = [
+    {
+        items: [
+            { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+            { href: '/tunnels', label: 'Tunnels', icon: Network },
+            { href: '/subdomains', label: 'Subdomains', icon: Globe },
+            { href: '/webhook-inbox', label: 'Inbox', icon: Inbox },
+        ],
+    },
+    {
+        label: 'Infrastructure',
+        items: [
+            { href: '/domains', label: 'Domains', icon: Globe2 },
+            { href: '/tcp-ports', label: 'TCP Ports', icon: Cable },
+            { href: '/alerts', label: 'Alerts', icon: Bell },
+        ],
+    },
+    {
+        label: 'Security',
+        items: [
+            { href: '/tokens', label: 'API Tokens', icon: KeyRound },
+            { href: '/device', label: 'CLI Login', icon: Terminal },
+        ],
+    },
 ];
 
 export function AppLayout({ title, description, actions, children }: Props) {
@@ -54,25 +70,29 @@ export function AppLayout({ title, description, actions, children }: Props) {
     const { auth, workspaces = [], activeWorkspaceId, impersonating } = page.props;
     const user = auth.user;
     const isAdmin = user?.role === 'admin' || user?.role === 'super_admin';
+    const initials = user?.name
+        ? user.name
+              .split(' ')
+              .map((part) => part[0])
+              .join('')
+              .slice(0, 2)
+              .toUpperCase()
+        : 'U';
 
     return (
         <PageShell
             brandHref="/dashboard"
-            brandIcon="T"
             brandLabel="Telpora"
-            brandIconClassName="bg-primary text-primary-foreground"
-            navItems={NAV_ITEMS}
-            navLabel="Primary"
-            maxWidthClassName="max-w-6xl"
+            navGroups={NAV_GROUPS}
             title={title}
             description={description}
             actions={actions}
             topBanner={
                 impersonating && user ? (
-                    <div className="border-b border-amber-500/40 bg-amber-500/15 px-6 py-2 text-xs text-amber-950 dark:text-amber-100">
-                        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2">
+                    <div className="border-b border-warning/30 bg-warning/12 px-6 py-2.5 text-xs text-foreground">
+                        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2">
                             <span className="flex items-center gap-2 font-medium">
-                                <ShieldAlert className="size-4 shrink-0 text-amber-600 dark:text-amber-300" />
+                                <ShieldAlert className="size-4 shrink-0 text-warning" />
                                 Impersonating <span className="font-mono">{user.email}</span> (signed in as{' '}
                                 {impersonating.admin_name}). All actions are recorded in the immutable audit log.
                             </span>
@@ -89,9 +109,9 @@ export function AppLayout({ title, description, actions, children }: Props) {
             }
             mainBanner={
                 user && !user.email_verified ? (
-                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-900 dark:text-amber-200">
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-warning/10 px-4 py-3 text-sm text-foreground">
                         <div className="flex items-center gap-2.5">
-                            <MailWarning className="size-4 shrink-0" />
+                            <MailWarning className="size-4 shrink-0 text-warning" />
                             <span>Verify your email address before opening production tunnels.</span>
                         </div>
                         <Button variant="outline" size="sm" nativeButton={false} render={<Link href="/verify-email" />}>
@@ -100,27 +120,63 @@ export function AppLayout({ title, description, actions, children }: Props) {
                     </div>
                 ) : null
             }
-            headerRight={
+            cta={(collapsed) => (
+                <Button
+                    variant="accent"
+                    nativeButton={false}
+                    title={collapsed ? 'New API Token' : undefined}
+                    aria-label="New API Token"
+                    render={<Link href="/tokens" />}
+                    className={`h-10 justify-center rounded-xl text-[13.5px] ${collapsed ? 'w-11 px-0' : 'w-full gap-2'}`}
+                >
+                    <Plus className="size-4 shrink-0" />
+                    {!collapsed && <span>New API Token</span>}
+                </Button>
+            )}
+            sidebarFooter={(collapsed) =>
                 user ? (
                     <DropdownMenu>
                         <DropdownMenuTrigger
                             render={
-                                <Button variant="outline" size="sm" className="gap-2">
-                                    <span className="max-w-36 truncate">{user.name}</span>
-                                    <Badge variant="outline" className="hidden font-mono text-[10px] md:inline-flex">
-                                        {user.role}
-                                    </Badge>
-                                </Button>
+                                <button
+                                    type="button"
+                                    title={collapsed ? user.name : undefined}
+                                    className={`group flex items-center rounded-xl py-1.5 text-left transition-colors hover:bg-foreground/[0.06] ${
+                                        collapsed ? 'justify-center px-1.5' : 'w-full gap-2.5 px-2'
+                                    }`}
+                                >
+                                    <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-foreground/[0.08] text-xs font-semibold text-foreground">
+                                        {initials}
+                                    </span>
+                                    {!collapsed && (
+                                        <>
+                                            <span className="min-w-0 flex-1">
+                                                <span className="block truncate text-[13px] font-medium leading-tight text-foreground">
+                                                    {user.name}
+                                                </span>
+                                                <span className="block truncate text-[11px] leading-tight text-muted-foreground">
+                                                    {user.email}
+                                                </span>
+                                            </span>
+                                            <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-foreground" />
+                                        </>
+                                    )}
+                                </button>
                             }
                         />
-                        <DropdownMenuContent align="end">
+                        <DropdownMenuContent align="start" side="top" className="w-60">
                             <DropdownMenuGroup>
                                 <DropdownMenuLabel>
-                                    <div className="flex flex-col">
-                                        <span className="font-medium text-foreground">{user.name}</span>
-                                        <span className="font-mono text-[11px] font-normal text-muted-foreground">
-                                            {user.email}
-                                        </span>
+                                    <div className="flex items-center justify-between gap-2">
+                                        <div className="flex min-w-0 flex-col">
+                                            <span className="truncate font-medium text-foreground">{user.name}</span>
+                                            <span className="truncate font-mono text-[11px] font-normal text-muted-foreground">
+                                                {user.email}
+                                            </span>
+                                        </div>
+                                        <Badge variant="outline" className="font-mono text-[10px]">
+                                            {user.role}
+                                        </Badge>
                                     </div>
                                 </DropdownMenuLabel>
                             </DropdownMenuGroup>
@@ -163,7 +219,7 @@ export function AppLayout({ title, description, actions, children }: Props) {
                             )}
                             <DropdownMenuSeparator />
                             <DropdownMenuItem
-                                destructive
+                                variant="destructive"
                                 onClick={() => {
                                     router.post('/logout');
                                 }}

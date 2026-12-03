@@ -5,19 +5,35 @@ import react from '@vitejs/plugin-react';
 import laravel from 'laravel-vite-plugin';
 import { defineConfig, lazyPlugins } from 'vite-plus';
 
+const uiRoot = resolve(import.meta.dirname, '../../packages/ui');
+
 export default defineConfig({
     resolve: {
-        alias: {
-            '@telpora/ui': resolve(import.meta.dirname, '../../packages/ui/src'),
-            '@telpora/shared': resolve(import.meta.dirname, '../../packages/shared/src'),
-            '@base-ui/react': resolve(import.meta.dirname, 'node_modules/@base-ui/react'),
-            'class-variance-authority': resolve(import.meta.dirname, 'node_modules/class-variance-authority'),
-            clsx: resolve(import.meta.dirname, 'node_modules/clsx'),
-            'lucide-react': resolve(import.meta.dirname, 'node_modules/lucide-react'),
-            'tailwind-merge': resolve(import.meta.dirname, 'node_modules/tailwind-merge'),
-            react: resolve(import.meta.dirname, 'node_modules/react'),
-            'react-dom': resolve(import.meta.dirname, 'node_modules/react-dom'),
-        },
+        alias: [
+            { find: '@telpora/ui/styles', replacement: resolve(uiRoot, 'src/styles') },
+            { find: '@telpora/ui/cn', replacement: resolve(uiRoot, 'src/cn.ts') },
+            { find: '@telpora/ui/hooks', replacement: resolve(uiRoot, 'src/hooks') },
+            { find: '@telpora/ui/lib', replacement: resolve(uiRoot, 'src/lib') },
+            { find: /^@telpora\/ui\/(.+)$/, replacement: `${resolve(uiRoot, 'src/components/ui')}/$1` },
+            { find: '@telpora/ui', replacement: resolve(uiRoot, 'src/index.ts') },
+            { find: '@telpora/shared', replacement: resolve(import.meta.dirname, '../../packages/shared/src') },
+            { find: 'tw-animate-css', replacement: resolve(uiRoot, 'node_modules/tw-animate-css') },
+            { find: 'shadcn/tailwind.css', replacement: resolve(uiRoot, 'node_modules/shadcn/dist/tailwind.css') },
+            {
+                find: '@fontsource-variable/inter',
+                replacement: resolve(uiRoot, 'node_modules/@fontsource-variable/inter'),
+            },
+            { find: '@base-ui/react', replacement: resolve(import.meta.dirname, 'node_modules/@base-ui/react') },
+            {
+                find: 'class-variance-authority',
+                replacement: resolve(import.meta.dirname, 'node_modules/class-variance-authority'),
+            },
+            { find: 'clsx', replacement: resolve(import.meta.dirname, 'node_modules/clsx') },
+            { find: 'lucide-react', replacement: resolve(import.meta.dirname, 'node_modules/lucide-react') },
+            { find: 'tailwind-merge', replacement: resolve(import.meta.dirname, 'node_modules/tailwind-merge') },
+            { find: 'react', replacement: resolve(import.meta.dirname, 'node_modules/react') },
+            { find: 'react-dom', replacement: resolve(import.meta.dirname, 'node_modules/react-dom') },
+        ],
     },
     lint: {
         ignorePatterns: ['public/**', 'bootstrap/ssr/**', 'storage/**', 'target/**'],
@@ -42,6 +58,9 @@ export default defineConfig({
     ]),
     server: {
         host: 'localhost',
+        fs: {
+            allow: [resolve(import.meta.dirname, '../..')],
+        },
         // The app writes to storage/ and Cargo to target/: neither is a change to the frontend.
         watch: { ignored: ['**/storage/**', '**/target/**'] },
     },

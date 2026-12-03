@@ -1,32 +1,21 @@
 @import 'tailwindcss';
+@import '../../../packages/ui/src/styles/tokens.css';
 
-@theme {
-    --font-sans: 'Manrope', ui-sans-serif, system-ui, -apple-system, sans-serif;
-    --font-mono: 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+@theme inline {
+    --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, ui-sans-serif, system-ui, sans-serif;
+    --font-mono: 'Fira Code', 'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-    --color-background: var(--surface-canvas);
-    --color-foreground: var(--ink-primary);
-    --color-card: var(--surface-card);
-    --color-muted: var(--surface-muted);
-    --color-muted-foreground: var(--ink-muted);
-    --color-border: var(--line-subtle);
-    --color-input: var(--line-strong);
-    --color-accent: var(--brand-signal);
-    --color-destructive: #ef4444;
-    --color-success: #34d399;
-    --color-warning: #f59e0b;
-}
-
-:root {
-    --surface-canvas: #0b0d10;
-    --surface-card: #12151b;
-    --surface-muted: #1a1f28;
-    --ink-primary: #f2f4f8;
-    --ink-muted: #8f98a8;
-    --line-subtle: #232934;
-    --line-strong: #323b4a;
-    --brand-signal: #34d399;
-    color-scheme: dark;
+    --color-background: var(--background);
+    --color-foreground: var(--foreground);
+    --color-card: var(--card);
+    --color-muted: var(--muted);
+    --color-muted-foreground: var(--muted-foreground);
+    --color-border: var(--border);
+    --color-input: var(--input);
+    --color-accent: var(--brand-accent);
+    --color-destructive: var(--destructive);
+    --color-success: var(--success);
+    --color-warning: var(--warning);
 }
 
 @layer base {

@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { Badge } from '@telpora/ui/badge';
 import { Button } from '@telpora/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@telpora/ui/card';
-import { toastManager } from '@/components/ui/toast';
+import { toast as toastManager } from '@telpora/ui/toast';
 import { formatBytes } from '@telpora/shared/format';
 import { AppLayout } from '@/layouts/app-layout';
 import type { EffectiveLimits, Plan, Workspace } from '@/types/models';
@@ -142,11 +142,11 @@ export default function DashboardIndex({
                 <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                     {quotaMeters.map((meter) => (
                         <Card key={meter.label}>
-                            <CardHeader className="pb-2">
+                            <CardHeader className="flex-col items-start gap-1 pb-2">
                                 <CardDescription className="text-xs">{meter.label}</CardDescription>
-                                <CardTitle className="flex items-baseline gap-1.5 font-mono text-2xl tabular-nums">
-                                    <span>{meter.usedText}</span>
-                                    <span className="text-xs font-normal text-muted-foreground">
+                                <CardTitle className="flex flex-wrap items-baseline gap-1.5 font-mono text-2xl tabular-nums">
+                                    <span className="whitespace-nowrap">{meter.usedText}</span>
+                                    <span className="whitespace-nowrap text-xs font-normal text-muted-foreground">
                                         / {meter.limitText}
                                     </span>
                                 </CardTitle>
@@ -159,8 +159,8 @@ export default function DashboardIndex({
                                                 meter.percent >= 90
                                                     ? 'h-full rounded-full bg-destructive transition-all'
                                                     : meter.percent >= 75
-                                                      ? 'h-full rounded-full bg-amber-500 transition-all'
-                                                      : 'h-full rounded-full bg-primary transition-all'
+                                                      ? 'h-full rounded-full bg-warning transition-all'
+                                                      : 'h-full rounded-full bg-success-solid transition-all'
                                             }
                                             style={{ width: `${meter.percent}%` }}
                                         />

@@ -44,7 +44,7 @@ export function QrModal({ url, onClose }: QrModalProps) {
             <DialogContent className="max-w-sm">
                 <DialogHeader>
                     <DialogTitle className="flex items-center gap-2">
-                        <QrCode className="size-4 text-accent" />
+                        <QrCode className="size-4 text-brand-accent" />
                         Mobile Preview QR Code
                     </DialogTitle>
                     <DialogDescription>Scan with your phone camera to open this tunnel immediately.</DialogDescription>
@@ -71,11 +71,11 @@ export function QrModal({ url, onClose }: QrModalProps) {
 
                 <DialogFooter>
                     <Button variant="outline" size="sm" onClick={handleCopy}>
-                        {copied ? <Check className="size-3.5 text-accent" /> : <Copy className="size-3.5" />}
+                        {copied ? <Check className="size-3.5 text-brand-accent" /> : <Copy className="size-3.5" />}
                         {copied ? 'Copied' : 'Copy URL'}
                     </Button>
                     {url && (
-                        <Button variant="accent" size="sm" onClick={() => openExternalUrl(url)}>
+                        <Button variant="default" size="sm" onClick={() => openExternalUrl(url)}>
                             <ExternalLink className="size-3.5" />
                             Open in Browser
                         </Button>

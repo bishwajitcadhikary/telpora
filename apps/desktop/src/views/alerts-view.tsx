@@ -4,7 +4,9 @@ import { useCallback, useEffect, useState } from 'react';
 import { Badge } from '@telpora/ui/badge';
 import { Button } from '@telpora/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@telpora/ui/card';
-import { Input, Select } from '@telpora/ui/input';
+import { Input } from '@telpora/ui/input';
+import { NativeSelect as Select } from '@telpora/ui/native-select';
+import { PageHeader } from '@telpora/ui/page-header';
 import { Switch } from '@telpora/ui/switch';
 import {
     cloudAlertsCreate,
@@ -99,21 +101,26 @@ export function AlertsView() {
     }
 
     return (
-        <div className="space-y-4">
-            <div className="flex items-center justify-between">
-                <div>
-                    <h1 className="text-base font-semibold tracking-tight">Alerts &amp; Outbound Webhooks</h1>
-                    <p className="text-xs text-muted-foreground">
-                        Receive real-time email, Slack, Discord, or HMAC-SHA256 signed webhook alerts on tunnel drops, quota spikes, and DNS failures.
-                    </p>
-                </div>
-                <Button variant="outline" size="sm" disabled={loading} onClick={() => void refresh()}>
-                    <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
-                </Button>
-            </div>
+        <div className="space-y-5">
+            <PageHeader
+                className="mb-0"
+                title="Alerts"
+                description="Real-time email, Slack, Discord, and HMAC-SHA256 webhook alerts on tunnel drops, quota spikes, and DNS failures."
+                actions={
+                    <Button
+                        variant="ghost"
+                        size="icon"
+                        disabled={loading}
+                        aria-label="Refresh alert channels"
+                        onClick={() => void refresh()}
+                    >
+                        <RefreshCw className={`size-4 ${loading ? 'animate-spin' : ''}`} />
+                    </Button>
+                }
+            />
 
-            {notice && <div className="rounded-md border border-accent/30 bg-accent/10 px-3 py-1.5 text-xs">{notice}</div>}
-            {error && <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-1.5 text-xs text-destructive">{error}</div>}
+            {notice && <div className="rounded-2xl bg-success/10 px-4 py-3 text-xs font-medium text-success">{notice}</div>}
+            {error && <div className="rounded-2xl bg-destructive/12 px-4 py-3 text-xs font-medium text-destructive">{error}</div>}
 
             <Card>
                 <CardHeader>
@@ -147,7 +154,7 @@ export function AlertsView() {
                                 className="col-span-2 font-mono"
                             />
                         )}
-                        <Button variant="accent" className="col-span-2" onClick={() => void handleCreate()}>
+                        <Button variant="default" className="col-span-2" onClick={() => void handleCreate()}>
                             <Plus className="size-3.5" /> Add Channel
                         </Button>
                     </div>
@@ -161,7 +168,7 @@ export function AlertsView() {
                                     onClick={() => toggleEvent(ev)}
                                     className={`cursor-pointer rounded border px-2 py-0.5 font-mono text-[11px] ${
                                         active
-                                            ? 'border-accent bg-accent/15 text-foreground'
+                                            ? 'border-brand-accent bg-brand-accent/15 text-foreground'
                                             : 'border-border bg-card text-muted-foreground'
                                     }`}
                                 >

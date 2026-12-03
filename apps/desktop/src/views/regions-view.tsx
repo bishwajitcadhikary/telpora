@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Badge } from '@telpora/ui/badge';
 import { Button } from '@telpora/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@telpora/ui/card';
+import { PageHeader } from '@telpora/ui/page-header';
 import { regionsProbe, settingsSave } from '@/lib/tauri';
 import type { ProbedRegionsPayload } from '@/lib/types';
 
@@ -42,46 +43,51 @@ export function RegionsView({ selectedRegion, onRegionChanged }: RegionsViewProp
     const maxRtt = Math.max(100, ...(data?.regions.map((r) => r.rtt_ms ?? 0) ?? [100]));
 
     return (
-        <div className="space-y-4">
-            <div className="flex items-center justify-between">
-                <div>
-                    <h1 className="text-base font-semibold tracking-tight">Regions &amp; Edge Latency</h1>
-                    <p className="text-xs text-muted-foreground">
-                        Concurrently probes all healthy Telpora edge nodes and lets you pin a region or stay on Auto (Fastest).
-                    </p>
+        <div className="space-y-5">
+            <PageHeader
+                className="mb-0"
+                title="Regions"
+                description="Concurrently probes healthy Telpora edge nodes and lets you pin a region or stay on Auto."
+                actions={
+                    <Button
+                        variant="ghost"
+                        size="icon"
+                        disabled={probing}
+                        aria-label="Refresh latency probes"
+                        onClick={() => void probe()}
+                    >
+                        <RefreshCw className={`size-4 ${probing ? 'animate-spin' : ''}`} />
+                    </Button>
+                }
+            />
+
+            {error && <div className="rounded-2xl bg-destructive/12 px-4 py-3 text-xs font-medium text-destructive">{error}</div>}
+
+            <div
+                className={`flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-card px-5 py-4 ${
+                    selectedRegion === 'auto' ? 'ring-1 ring-success-solid/40' : ''
+                }`}
+            >
+                <div className="flex items-center gap-3.5">
+                    <div className="flex size-9 items-center justify-center rounded-xl bg-muted text-success">
+                        <Sparkles className="size-[18px]" />
+                    </div>
+                    <div>
+                        <p className="text-sm font-semibold text-foreground">Auto (Lowest-Latency Healthy Edge)</p>
+                        <p className="mt-0.5 text-xs text-muted-foreground">
+                            Automatically selects the fastest reachable region whenever a tunnel starts.
+                        </p>
+                    </div>
                 </div>
-                <Button variant="outline" size="sm" disabled={probing} onClick={() => void probe()}>
-                    <RefreshCw className={`size-3.5 ${probing ? 'animate-spin' : ''}`} /> Refresh Probes
+                <Button
+                    variant={selectedRegion === 'auto' ? 'default' : 'outline'}
+                    size="sm"
+                    onClick={() => void selectRegion('auto')}
+                >
+                    {selectedRegion === 'auto' && <Check className="size-3.5" />}
+                    {selectedRegion === 'auto' ? 'Selected' : 'Use Auto'}
                 </Button>
             </div>
-
-            {error && <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-1.5 text-xs text-destructive">{error}</div>}
-
-            <Card
-                className={selectedRegion === 'auto' ? 'border-accent/60 bg-accent/5' : ''}
-            >
-                <CardContent className="flex items-center justify-between py-3.5">
-                    <div className="flex items-center gap-3">
-                        <div className="flex size-8 items-center justify-center rounded-lg bg-accent/15 text-accent">
-                            <Sparkles className="size-4" />
-                        </div>
-                        <div>
-                            <p className="text-xs font-semibold">Auto (Lowest-Latency Healthy Edge)</p>
-                            <p className="text-[11px] text-muted-foreground">
-                                Automatically selects the fastest reachable region whenever a tunnel starts.
-                            </p>
-                        </div>
-                    </div>
-                    <Button
-                        variant={selectedRegion === 'auto' ? 'accent' : 'outline'}
-                        size="sm"
-                        onClick={() => void selectRegion('auto')}
-                    >
-                        {selectedRegion === 'auto' && <Check className="size-3.5" />}
-                        {selectedRegion === 'auto' ? 'Selected' : 'Use Auto'}
-                    </Button>
-                </CardContent>
-            </Card>
 
             <Card>
                 <CardHeader>

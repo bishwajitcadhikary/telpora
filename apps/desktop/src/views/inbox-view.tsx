@@ -3,7 +3,8 @@ import { useCallback, useEffect, useState } from 'react';
 
 import { Badge } from '@telpora/ui/badge';
 import { Button } from '@telpora/ui/button';
-import { Select } from '@telpora/ui/input';
+import { NativeSelect as Select } from '@telpora/ui/native-select';
+import { PageHeader } from '@telpora/ui/page-header';
 import {
     cloudInboxDelete,
     cloudInboxGet,
@@ -126,55 +127,65 @@ export function InboxView() {
     }
 
     return (
-        <div className="flex h-[calc(100vh-88px)] flex-col gap-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                    <h1 className="text-base font-semibold tracking-tight">Cloud Webhook Inbox</h1>
-                    <p className="text-xs text-muted-foreground">
-                        Webhooks captured by Telpora Edge while your laptop was asleep or offline.
-                    </p>
-                </div>
-                <div className="flex items-center gap-2">
-                    <Select value={subdomainFilter} onChange={(e) => setSubdomainFilter(e.target.value)}>
-                        <option value="">All Reserved Subdomains</option>
-                        {subdomains.map((s) => (
-                            <option key={s.id} value={String(s.id)}>
-                                {s.subdomain}
-                            </option>
-                        ))}
-                    </Select>
-                    <Select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
-                        <option value="">All Status</option>
-                        <option value="queued">Queued</option>
-                        <option value="replayed">Replayed</option>
-                        <option value="failed">Failed</option>
-                    </Select>
-                    <Button variant="outline" size="sm" onClick={() => void refresh()} disabled={loading}>
-                        <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
-                    </Button>
-                    <Button variant="accent" size="sm" onClick={() => void handleReplayAll()} disabled={subdomains.length === 0}>
-                        <RotateCcw className="size-3.5" /> Replay All
-                    </Button>
-                </div>
-            </div>
+        <div className="flex h-[calc(100dvh-100px)] flex-col gap-4">
+            <PageHeader
+                className="mb-0"
+                title="Inbox"
+                description="Webhooks captured by Telpora Edge while your machine was asleep or offline."
+                actions={
+                    <>
+                        <Select value={subdomainFilter} onChange={(e) => setSubdomainFilter(e.target.value)}>
+                            <option value="">All Subdomains</option>
+                            {subdomains.map((s) => (
+                                <option key={s.id} value={String(s.id)}>
+                                    {s.subdomain}
+                                </option>
+                            ))}
+                        </Select>
+                        <Select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+                            <option value="">All Status</option>
+                            <option value="queued">Queued</option>
+                            <option value="replayed">Replayed</option>
+                            <option value="failed">Failed</option>
+                        </Select>
+                        <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label="Refresh Inbox"
+                            onClick={() => void refresh()}
+                            disabled={loading}
+                        >
+                            <RefreshCw className={`size-4 ${loading ? 'animate-spin' : ''}`} />
+                        </Button>
+                        <Button onClick={() => void handleReplayAll()} disabled={subdomains.length === 0}>
+                            <RotateCcw className="size-4" /> Replay All
+                        </Button>
+                    </>
+                }
+            />
 
             {message && (
-                <div className="rounded-md border border-accent/30 bg-accent/10 px-3 py-1.5 text-xs text-foreground">{message}</div>
+                <div className="rounded-2xl bg-success/10 px-4 py-2.5 text-xs font-medium text-success">{message}</div>
             )}
             {error && (
-                <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-1.5 text-xs text-destructive">{error}</div>
+                <div className="rounded-2xl bg-destructive/12 px-4 py-2.5 text-xs font-medium text-destructive">{error}</div>
             )}
 
-            <div className="grid min-h-0 flex-1 grid-cols-12 gap-3">
-                <div className="col-span-5 flex min-h-0 flex-col overflow-hidden rounded-lg border border-border bg-card">
-                    <div className="border-b border-border px-3 py-2 text-[11px] font-medium text-muted-foreground">
+            <div className="grid min-h-0 flex-1 grid-cols-12 gap-4">
+                <div className="col-span-5 flex min-h-0 flex-col overflow-hidden rounded-2xl bg-card">
+                    <div className="border-b border-border/50 px-4 py-3 text-xs font-medium text-muted-foreground">
                         Captured Deliveries ({deliveries.length})
                     </div>
-                    <div className="min-h-0 flex-1 divide-y divide-border overflow-y-auto">
+                    <div className="min-h-0 flex-1 divide-y divide-border/40 overflow-y-auto">
                         {deliveries.length === 0 ? (
-                            <div className="flex flex-col items-center gap-2 px-4 py-12 text-center text-xs text-muted-foreground">
-                                <Inbox className="size-6 opacity-50" />
-                                <span>No offline deliveries in Cloud Webhook Inbox.</span>
+                            <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
+                                <div className="mb-3 flex size-10 items-center justify-center rounded-2xl bg-muted">
+                                    <Inbox className="size-4 text-muted-foreground" />
+                                </div>
+                                <p className="text-sm font-medium text-foreground">Inbox is empty</p>
+                                <p className="mt-1 text-xs text-muted-foreground">
+                                    No offline webhook deliveries are waiting for replay.
+                                </p>
                             </div>
                         ) : (
                             deliveries.map((d) => (
@@ -182,16 +193,16 @@ export function InboxView() {
                                     key={d.id}
                                     type="button"
                                     onClick={() => void selectDelivery(d.id)}
-                                    className={`flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2.5 text-left transition-colors ${
-                                        selectedId === d.id ? 'bg-accent/12' : 'hover:bg-muted/50'
+                                    className={`flex w-full cursor-pointer items-center justify-between gap-2 px-4 py-3 text-left transition-colors ${
+                                        selectedId === d.id ? 'bg-foreground/[0.07]' : 'hover:bg-foreground/[0.03]'
                                     }`}
                                 >
                                     <div className="min-w-0">
                                         <div className="flex items-center gap-1.5 font-mono text-xs">
-                                            <span className="font-semibold">{d.method}</span>
-                                            <span className="truncate">{d.path}</span>
+                                            <span className="font-semibold text-foreground">{d.method}</span>
+                                            <span className="truncate text-foreground/85">{d.path}</span>
                                         </div>
-                                        <p className="mt-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
+                                        <p className="mt-0.5 font-mono text-[11px] text-muted-foreground tabular-nums">
                                             {d.body_size} B
                                             {d.last_response_status != null ? ` · HTTP ${d.last_response_status}` : ''} · {d.received_at}
                                         </p>
@@ -213,10 +224,13 @@ export function InboxView() {
                     </div>
                 </div>
 
-                <div className="col-span-7 flex min-h-0 flex-col overflow-hidden rounded-lg border border-border bg-card">
+                <div className="col-span-7 flex min-h-0 flex-col overflow-hidden rounded-2xl bg-card">
                     {!detail ? (
-                        <div className="flex flex-1 items-center justify-center text-xs text-muted-foreground">
-                            Select a queued webhook delivery to inspect headers and payload or replay it.
+                        <div className="flex flex-1 flex-col items-center justify-center px-8 text-center">
+                            <p className="text-sm font-medium text-foreground">Select a delivery</p>
+                            <p className="mt-1 max-w-sm text-xs text-muted-foreground">
+                                Inspect captured headers, raw payload, and replay directly into your local service.
+                            </p>
                         </div>
                     ) : (
                         <>
@@ -225,7 +239,7 @@ export function InboxView() {
                                 <div className="flex items-center gap-1.5">
                                     {selectedId && (
                                         <>
-                                            <Button variant="accent" size="xs" onClick={() => void handleReplayOne(selectedId)}>
+                                            <Button variant="default" size="xs" onClick={() => void handleReplayOne(selectedId)}>
                                                 <RotateCcw className="size-3" /> Replay Now
                                             </Button>
                                             <Button variant="destructive" size="xs" onClick={() => void handleDelete(selectedId)}>

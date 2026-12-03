@@ -1,23 +1,32 @@
+import { formatBytes } from '@telpora/shared/format';
+import { Badge } from '@telpora/ui/badge';
+import { Button } from '@telpora/ui/button';
+import { Input } from '@telpora/ui/input';
+import { NativeSelect as Select } from '@telpora/ui/native-select';
+import { PageHeader } from '@telpora/ui/page-header';
+import { Switch } from '@telpora/ui/switch';
+import { Textarea } from '@telpora/ui/textarea';
 import {
+    Bell,
     Check,
     Code2,
     Download,
     ExternalLink,
+    Globe,
     KeyRound,
     LogOut,
+    Palette,
     Play,
     Plus,
     RefreshCw,
+    SlidersHorizontal,
+    Sparkles,
     Terminal,
     Trash2,
+    User,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 
-import { Badge } from '@telpora/ui/badge';
-import { Button } from '@telpora/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@telpora/ui/card';
-import { Input, Select, Textarea } from '@telpora/ui/input';
-import { Switch } from '@telpora/ui/switch';
 import {
     appCheckUpdate,
     authLogout,
@@ -47,6 +56,8 @@ import type {
     UpdateCheckResult,
 } from '@/lib/types';
 
+type SettingsSectionId = 'account' | 'appearance' | 'cli' | 'decoders' | 'updates';
+
 interface SettingsViewProps {
     settings: DesktopSettingsResponse;
     entries: TrafficEntry[];
@@ -70,7 +81,109 @@ label = "Customer"
 json_path = "$.data.customer_email"
 `;
 
+function SectionCard({
+    icon,
+    title,
+    description,
+    action,
+    children,
+}: {
+    icon: ReactNode;
+    title: string;
+    description?: string;
+    action?: ReactNode;
+    children: ReactNode;
+}) {
+    return (
+        <section className="overflow-hidden rounded-2xl bg-card">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/50 px-5 py-4">
+                <div className="flex min-w-0 items-center gap-3">
+                    <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground">
+                        {icon}
+                    </div>
+                    <div className="min-w-0">
+                        <h2 className="text-[15px] font-semibold tracking-tight text-foreground">{title}</h2>
+                        {description && <p className="mt-0.5 text-xs text-muted-foreground">{description}</p>}
+                    </div>
+                </div>
+                {action && <div className="flex shrink-0 items-center gap-2">{action}</div>}
+            </div>
+            <div className="p-5">{children}</div>
+        </section>
+    );
+}
+
+function ToggleRow({
+    title,
+    description,
+    checked,
+    onCheckedChange,
+}: {
+    title: string;
+    description: string;
+    checked: boolean;
+    onCheckedChange: (next: boolean) => void;
+}) {
+    return (
+        <label className="flex cursor-pointer items-center justify-between gap-4 py-3.5 first:pt-0 last:pb-0">
+            <div className="min-w-0">
+                <p className="text-sm font-medium text-foreground">{title}</p>
+                <p className="mt-0.5 text-xs text-muted-foreground">{description}</p>
+            </div>
+            <Switch checked={checked} onCheckedChange={onCheckedChange} />
+        </label>
+    );
+}
+
+/** Miniature live theme preview card (Openship AppearanceSetting pattern) */
+function ThemeMiniPreview({ mode }: { mode: 'light' | 'dark' }) {
+    const isLight = mode === 'light';
+    const bg = isLight ? '#f9f9f9' : '#101010';
+    const card = isLight ? '#ffffff' : '#181818';
+    const ink = isLight ? 'rgba(0,0,0,0.85)' : 'rgba(255,255,255,0.9)';
+    const bar = isLight ? 'rgba(0,0,0,0.14)' : 'rgba(255,255,255,0.16)';
+    const barSoft = isLight ? 'rgba(0,0,0,0.07)' : 'rgba(255,255,255,0.08)';
+    const cta = isLight ? '#18181b' : '#c7e589';
+
+    return (
+        <div
+            aria-hidden="true"
+            style={{ backgroundColor: bg }}
+            className="flex h-24 gap-2 overflow-hidden rounded-lg p-2.5"
+        >
+            <div style={{ backgroundColor: card }} className="flex w-[28%] shrink-0 flex-col justify-between rounded-md p-1.5">
+                <div className="space-y-1.5">
+                    <span style={{ backgroundColor: ink }} className="block size-2 rounded-full" />
+                    <span style={{ backgroundColor: bar }} className="block h-1.5 w-full rounded-full" />
+                    <span style={{ backgroundColor: barSoft }} className="block h-1 w-3/4 rounded-full" />
+                    <span style={{ backgroundColor: barSoft }} className="block h-1 w-4/5 rounded-full" />
+                </div>
+                <span style={{ backgroundColor: cta }} className="block h-2 w-full rounded-sm" />
+            </div>
+            <div className="flex min-w-0 flex-1 flex-col gap-2 py-0.5">
+                <div className="flex items-center justify-between">
+                    <span style={{ backgroundColor: ink }} className="h-1.5 w-14 rounded-full opacity-70" />
+                    <span style={{ backgroundColor: ink }} className="h-2.5 w-8 rounded-full" />
+                </div>
+                <div className="grid flex-1 grid-cols-3 gap-1.5">
+                    <span style={{ backgroundColor: card }} className="col-span-2 rounded-md" />
+                    <span style={{ backgroundColor: card }} className="rounded-md" />
+                </div>
+            </div>
+        </div>
+    );
+}
+
+const SETTINGS_NAV: { id: SettingsSectionId; label: string; icon: ReactNode }[] = [
+    { id: 'account', label: 'Account', icon: <User className="size-4" /> },
+    { id: 'appearance', label: 'Appearance', icon: <Palette className="size-4" /> },
+    { id: 'cli', label: 'CLI & Runtime', icon: <Terminal className="size-4" /> },
+    { id: 'decoders', label: 'Decoders', icon: <Code2 className="size-4" /> },
+    { id: 'updates', label: 'Updates', icon: <Download className="size-4" /> },
+];
+
 export function SettingsView({ settings, entries, onSettingsUpdated }: SettingsViewProps) {
+    const [section, setSection] = useState<SettingsSectionId>('account');
     const [controlUrl, setControlUrl] = useState(settings.control_url);
     const [manualToken, setManualToken] = useState('');
     const [whoami, setWhoami] = useState<Record<string, unknown> | null>(null);
@@ -127,9 +240,9 @@ export function SettingsView({ settings, entries, onSettingsUpdated }: SettingsV
                     if (pollRef.current) window.clearInterval(pollRef.current);
                     setDeviceSession(null);
                     setDeviceStatus(null);
-                    setNotice('Signed in via Device Flow!');
+                    setNotice('Signed in via Device Flow.');
                     const next = await settingsSave({ control_url: controlUrl });
-                    onSettingsUpdated(next);
+                    if (next?.desktop) onSettingsUpdated(next);
                 } else if (res.status === 'denied' || res.status === 'expired' || res.status === 'error') {
                     if (pollRef.current) window.clearInterval(pollRef.current);
                     setDeviceSession(null);
@@ -151,7 +264,7 @@ export function SettingsView({ settings, entries, onSettingsUpdated }: SettingsV
             setManualToken('');
             setNotice('API token verified and saved to ~/.config/telpora/config.toml.');
             const next = await settingsSave({ control_url: controlUrl });
-            onSettingsUpdated(next);
+            if (next?.desktop) onSettingsUpdated(next);
         } catch (err) {
             setError(String(err));
         }
@@ -162,18 +275,21 @@ export function SettingsView({ settings, entries, onSettingsUpdated }: SettingsV
         setWhoami(null);
         setUsage(null);
         const next = await settingsSave({});
-        onSettingsUpdated(next);
+        if (next?.desktop) {
+            onSettingsUpdated(next);
+        } else {
+            onSettingsUpdated({ ...settings, has_auth_token: false, auth_token_masked: '' });
+        }
         setNotice('Signed out.');
     }
 
     async function updateDesktopPref<K extends keyof DesktopPreferences>(key: K, value: DesktopPreferences[K]) {
-        const next = await settingsSave({
-            desktop: {
-                ...settings.desktop,
-                [key]: value,
-            },
-        });
-        onSettingsUpdated(next);
+        const nextDesktop = {
+            ...settings.desktop,
+            [key]: value,
+        };
+        const next = await settingsSave({ desktop: nextDesktop });
+        onSettingsUpdated(next?.desktop ? next : { ...settings, desktop: nextDesktop });
     }
 
     async function handleSaveDecoder() {
@@ -211,377 +327,564 @@ export function SettingsView({ settings, entries, onSettingsUpdated }: SettingsV
     const userObj = whoami?.user as { name?: string; email?: string } | undefined;
     const wsObj = (whoami?.workspace ?? usage?.workspace) as { name?: string; slug?: string } | undefined;
     const planObj = (whoami?.plan ?? usage?.plan) as { name?: string } | undefined;
+    const bwUsed = Number(usage?.monthly_bandwidth_used ?? 0);
+    const bwLimit = Number((usage?.limits as { monthly_bandwidth_bytes?: number } | undefined)?.monthly_bandwidth_bytes ?? 0);
+    const bwPct = bwLimit > 0 ? Math.min(100, Math.round((bwUsed / bwLimit) * 100)) : 0;
 
     return (
-        <div className="space-y-4 pb-8">
-            <div>
-                <h1 className="text-base font-semibold tracking-tight">Settings, CLI &amp; Decoder Studio</h1>
-                <p className="text-xs text-muted-foreground">
-                    Account credentials (shared with `telpora` CLI), PATH auto-installer, OS behavior, and custom TOML webhook decoders.
-                </p>
-            </div>
+        <div className="pb-10">
+            <PageHeader
+                title="Settings"
+                description="Manage your cloud connection, appearance, bundled CLI, and custom webhook decoders."
+            />
 
-            {notice && <div className="rounded-md border border-accent/30 bg-accent/10 px-3 py-1.5 text-xs">{notice}</div>}
-            {error && <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-1.5 text-xs text-destructive">{error}</div>}
+            {notice && (
+                <div className="mb-5 flex items-center justify-between rounded-2xl bg-success/10 px-4 py-3 text-xs font-medium text-success">
+                    <span>{notice}</span>
+                    <button type="button" onClick={() => setNotice(null)} className="opacity-70 hover:opacity-100">
+                        Dismiss
+                    </button>
+                </div>
+            )}
+            {error && (
+                <div className="mb-5 flex items-center justify-between rounded-2xl bg-destructive/12 px-4 py-3 text-xs font-medium text-destructive">
+                    <span>{error}</span>
+                    <button type="button" onClick={() => setError(null)} className="opacity-70 hover:opacity-100">
+                        Dismiss
+                    </button>
+                </div>
+            )}
 
-            {/* Account & Authentication */}
-            <Card>
-                <CardHeader>
-                    <div>
-                        <CardTitle>Account &amp; Workspace</CardTitle>
-                        <CardDescription>Shared with `~/.config/telpora/config.toml` so CLI and Desktop stay signed in together.</CardDescription>
-                    </div>
-                    {settings.has_auth_token && (
-                        <Button variant="outline" size="xs" onClick={() => void handleLogout()}>
-                            <LogOut className="size-3" /> Sign Out
-                        </Button>
-                    )}
-                </CardHeader>
-                <CardContent className="space-y-3">
-                    <div className="flex items-end gap-2">
-                        <label className="flex-1 space-y-1">
-                            <span className="text-[11px] text-muted-foreground">Control Plane URL</span>
-                            <Input
-                                value={controlUrl}
-                                onChange={(e) => setControlUrl(e.target.value)}
-                                className="font-mono"
-                            />
-                        </label>
-                        <Button
-                            variant="outline"
-                            onClick={() => void settingsSave({ control_url: controlUrl }).then(onSettingsUpdated)}
-                        >
-                            Save URL
-                        </Button>
-                    </div>
+            {/* Openship Two-Pane Settings Layout */}
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-[212px_minmax(0,1fr)]">
+                {/* Left Settings Category Rail */}
+                <aside className="lg:sticky lg:top-6 lg:self-start">
+                    <nav className="flex gap-1 overflow-x-auto rounded-2xl bg-card p-2 lg:flex-col">
+                        {SETTINGS_NAV.map((item) => {
+                            const active = section === item.id;
+                            return (
+                                <button
+                                    key={item.id}
+                                    type="button"
+                                    onClick={() => setSection(item.id)}
+                                    className={`flex shrink-0 items-center gap-2.5 rounded-xl px-3 py-2 text-[13.5px] font-medium transition-colors ${
+                                        active
+                                            ? 'bg-foreground/[0.08] text-foreground'
+                                            : 'text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground'
+                                    }`}
+                                >
+                                    {item.icon}
+                                    <span>{item.label}</span>
+                                </button>
+                            );
+                        })}
+                    </nav>
+                </aside>
 
-                    {settings.has_auth_token ? (
-                        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/40 p-3">
-                            <div className="space-y-0.5">
-                                <div className="flex items-center gap-2">
-                                    <Badge variant="success">Authenticated</Badge>
-                                    <span className="text-xs font-semibold">{userObj?.name ?? 'Connected Account'}</span>
-                                    {userObj?.email && <span className="text-xs text-muted-foreground">{userObj.email}</span>}
-                                </div>
-                                <p className="font-mono text-[11px] text-muted-foreground">
-                                    Workspace: {wsObj?.name ?? 'Personal'} · Plan: {planObj?.name ?? 'Active'} · Token: {settings.auth_token_masked}
-                                </p>
-                            </div>
-                        </div>
-                    ) : (
-                        <div className="space-y-3 rounded-lg border border-border bg-muted/30 p-3">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                                <div>
-                                    <p className="text-xs font-semibold">One-Click Browser Sign-In (Device Flow)</p>
-                                    <p className="text-[11px] text-muted-foreground">Opens Telpora in your browser and automatically saves a scoped desktop token.</p>
-                                </div>
-                                <Button variant="accent" size="sm" onClick={() => void handleStartDeviceLogin()}>
-                                    <ExternalLink className="size-3.5" /> Sign in via Browser
-                                </Button>
-                            </div>
-                            {deviceSession && (
-                                <div className="rounded border border-accent/40 bg-accent/10 p-2.5 text-xs">
-                                    Code: <strong className="selectable font-mono text-sm">{deviceSession.user_code}</strong> · {deviceStatus}
-                                </div>
-                            )}
-                            <div className="flex gap-2 border-t border-border pt-2.5">
-                                <Input
-                                    type="password"
-                                    placeholder="Or paste an API token (tlp_live_…)"
-                                    value={manualToken}
-                                    onChange={(e) => setManualToken(e.target.value)}
-                                    className="font-mono"
-                                />
-                                <Button variant="outline" size="sm" onClick={() => void handleManualSignIn()}>
-                                    <KeyRound className="size-3.5" /> Connect Token
-                                </Button>
-                            </div>
-                        </div>
-                    )}
-                </CardContent>
-            </Card>
-
-            {/* Bundled CLI Auto-Installer */}
-            <Card>
-                <CardHeader>
-                    <div className="flex items-center gap-2">
-                        <Terminal className="size-4 text-accent" />
-                        <div>
-                            <CardTitle>Bundled `telpora` CLI in PATH</CardTitle>
-                            <CardDescription>
-                                Automatically installs the bundled `telpora` CLI onto PATH so terminal commands work immediately alongside the Desktop app.
-                            </CardDescription>
-                        </div>
-                    </div>
-                    <Badge
-                        variant={
-                            cli.state === 'installed'
-                                ? 'success'
-                                : cli.state === 'standalone_detected'
-                                  ? 'secondary'
-                                  : 'warning'
-                        }
-                    >
-                        {cli.state === 'installed'
-                            ? 'Installed'
-                            : cli.state === 'outdated'
-                              ? 'Update Available'
-                              : cli.state === 'standalone_detected'
-                                ? 'Standalone CLI Detected'
-                                : cli.state === 'not_installed'
-                                  ? 'Not Linked'
-                                  : 'Dev Build (Run build-sidecar.sh)'}
-                    </Badge>
-                </CardHeader>
-                <CardContent className="space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div className="font-mono text-[11px] text-muted-foreground">
-                            {cli.state === 'installed' && `Linked at ${cli.link_path} → ${cli.target_path}`}
-                            {cli.state === 'outdated' && `Outdated link at ${cli.link_path} — click Install / Reinstall to update`}
-                            {cli.state === 'standalone_detected' && `Existing binary detected at ${cli.existing_path} (left untouched)`}
-                            {cli.state === 'not_installed' && `Bundled binary ready at ${cli.bundled_path}`}
-                            {cli.state === 'bundled_missing' && 'No bundled sidecar binary next to executable in dev mode.'}
-                        </div>
-                        <div className="flex items-center gap-2">
-                            <Button
-                                variant="accent"
-                                size="xs"
-                                onClick={() =>
-                                    void cliInstall()
-                                        .then((s) => {
-                                            setCli(s);
-                                            setNotice('Installed `telpora` CLI symlink onto PATH.');
-                                        })
-                                        .catch((e) => setError(String(e)))
+                {/* Right Content Column */}
+                <div className="min-w-0 space-y-5">
+                    {section === 'account' && (
+                        <>
+                            <SectionCard
+                                icon={<User className="size-[18px]" />}
+                                title="Account & Workspace"
+                                description="Credentials stay synced with ~/.config/telpora/config.toml across Desktop and CLI."
+                                action={
+                                    settings.has_auth_token ? (
+                                        <Button variant="outline" size="sm" onClick={() => void handleLogout()}>
+                                            <LogOut className="size-3.5" />
+                                            Sign out
+                                        </Button>
+                                    ) : undefined
                                 }
                             >
-                                Install / Reinstall CLI
-                            </Button>
-                            {cli.state === 'installed' && (
-                                <Button
-                                    variant="outline"
-                                    size="xs"
-                                    onClick={() =>
-                                        void cliUninstall()
-                                            .then((s) => {
-                                                setCli(s);
-                                                setNotice('Removed Desktop-managed CLI symlink.');
-                                            })
-                                            .catch((e) => setError(String(e)))
-                                    }
-                                >
-                                    Unlink
-                                </Button>
-                            )}
-                        </div>
-                    </div>
-                    <label className="flex items-center justify-between border-t border-border pt-2.5 text-xs">
-                        <span>Auto-install bundled CLI onto PATH on first launch</span>
-                        <Switch
-                            checked={settings.desktop.auto_install_cli}
-                            onCheckedChange={(v) => void updateDesktopPref('auto_install_cli', v)}
-                        />
-                    </label>
-                </CardContent>
-            </Card>
-
-            {/* OS Behavior, Notifications & Appearance */}
-            <Card>
-                <CardHeader>
-                    <CardTitle>Desktop Behavior, Notifications &amp; Appearance</CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-3">
-                    <div className="flex items-center justify-between text-xs">
-                        <span>Theme</span>
-                        <Select
-                            value={settings.desktop.theme}
-                            onChange={(e) => void updateDesktopPref('theme', e.target.value as 'system' | 'light' | 'dark')}
-                        >
-                            <option value="system">System (Match OS)</option>
-                            <option value="light">Light</option>
-                            <option value="dark">Dark</option>
-                        </Select>
-                    </div>
-                    <label className="flex items-center justify-between text-xs">
-                        <span>Launch Telpora automatically at login</span>
-                        <Switch
-                            checked={settings.desktop.launch_at_login}
-                            onCheckedChange={(v) => void updateDesktopPref('launch_at_login', v)}
-                        />
-                    </label>
-                    <label className="flex items-center justify-between text-xs">
-                        <span>Keep tunnels running in Menu Bar / Tray when closing main window</span>
-                        <Switch
-                            checked={settings.desktop.close_to_tray}
-                            onCheckedChange={(v) => void updateDesktopPref('close_to_tray', v)}
-                        />
-                    </label>
-                    <label className="flex items-center justify-between text-xs">
-                        <span>Native OS notification on HTTP 5xx errors</span>
-                        <Switch
-                            checked={settings.desktop.notify_on_5xx}
-                            onCheckedChange={(v) => void updateDesktopPref('notify_on_5xx', v)}
-                        />
-                    </label>
-                    <label className="flex items-center justify-between text-xs">
-                        <span>Native OS notification on unexpected tunnel disconnect</span>
-                        <Switch
-                            checked={settings.desktop.notify_on_disconnect}
-                            onCheckedChange={(v) => void updateDesktopPref('notify_on_disconnect', v)}
-                        />
-                    </label>
-                    <label className="flex items-center justify-between text-xs">
-                        <span>Native OS notification when Cloud Webhook Inbox replays</span>
-                        <Switch
-                            checked={settings.desktop.notify_on_inbox_replay}
-                            onCheckedChange={(v) => void updateDesktopPref('notify_on_inbox_replay', v)}
-                        />
-                    </label>
-                </CardContent>
-            </Card>
-
-            {/* Custom TOML Webhook Decoder Studio */}
-            <Card>
-                <CardHeader>
-                    <div className="flex items-center gap-2">
-                        <Code2 className="size-4 text-accent" />
-                        <div>
-                            <CardTitle>Custom TOML Webhook Decoder Studio</CardTitle>
-                            <CardDescription>
-                                Inspect the 9 built-in decoders or author, live-test, and hot-reload custom `~/.config/telpora/decoders/*.toml` specs.
-                            </CardDescription>
-                        </div>
-                    </div>
-                </CardHeader>
-                <CardContent className="grid grid-cols-12 gap-3">
-                    <div className="col-span-4 space-y-1.5">
-                        <Button
-                            variant="outline"
-                            size="xs"
-                            className="w-full"
-                            onClick={() => {
-                                setSelectedDecoderStem('custom-provider');
-                                setDecoderToml(SAMPLE_CUSTOM_DECODER);
-                            }}
-                        >
-                            <Plus className="size-3" /> New Custom Decoder
-                        </Button>
-                        <div className="max-h-72 divide-y divide-border overflow-y-auto rounded-md border border-border">
-                            {decoders.map((d) => (
-                                <div
-                                    key={`${d.source}-${d.id}`}
-                                    className="flex items-center justify-between gap-2 px-2.5 py-2 hover:bg-muted/50"
-                                >
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setSelectedDecoderStem(d.id);
-                                            setDecoderToml(d.raw_toml);
-                                        }}
-                                        className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left"
-                                    >
-                                        <span
-                                            className="size-2.5 shrink-0 rounded-full"
-                                            style={{ backgroundColor: d.badge_color }}
-                                        />
-                                        <span className="truncate text-xs font-medium">{d.title}</span>
-                                        <Badge variant="outline" className="text-[9px]">
-                                            {d.is_builtin ? 'built-in' : 'custom'}
-                                        </Badge>
-                                    </button>
-                                    {!d.is_builtin && (
+                                <div className="space-y-5">
+                                    <div className="flex flex-wrap items-end gap-2.5">
+                                        <label className="min-w-[240px] flex-1 space-y-1.5">
+                                            <span className="text-xs font-medium text-muted-foreground">
+                                                Control Plane URL
+                                            </span>
+                                            <Input
+                                                value={controlUrl}
+                                                onChange={(e) => setControlUrl(e.target.value)}
+                                                className="font-mono text-xs"
+                                            />
+                                        </label>
                                         <Button
-                                            variant="ghost"
-                                            size="icon"
-                                            className="size-6"
+                                            variant="secondary"
                                             onClick={() =>
-                                                void decodersDelete(d.id).then(() => decodersList().then(setDecoders))
+                                                void settingsSave({ control_url: controlUrl }).then((next) => {
+                                                    if (next?.desktop) onSettingsUpdated(next);
+                                                    setNotice('Saved Control Plane URL.');
+                                                })
                                             }
                                         >
-                                            <Trash2 className="size-3 text-muted-foreground" />
+                                            Save URL
+                                        </Button>
+                                    </div>
+
+                                    {settings.has_auth_token ? (
+                                        <div className="space-y-4 rounded-xl bg-background/70 p-4">
+                                            <div className="flex flex-wrap items-center justify-between gap-3">
+                                                <div className="flex items-center gap-3">
+                                                    <span className="flex size-10 items-center justify-center rounded-full bg-foreground/[0.08] text-sm font-semibold text-foreground">
+                                                        {(userObj?.name ?? 'T')[0]?.toUpperCase()}
+                                                    </span>
+                                                    <div>
+                                                        <div className="flex items-center gap-2">
+                                                            <p className="text-sm font-semibold text-foreground">
+                                                                {userObj?.name ?? 'Connected Account'}
+                                                            </p>
+                                                            <Badge variant="success">Authenticated</Badge>
+                                                        </div>
+                                                        <p className="mt-0.5 text-xs text-muted-foreground">
+                                                            {userObj?.email ?? settings.control_url} ·{' '}
+                                                            {wsObj?.name ?? 'Personal'} ({planObj?.name ?? 'Active'})
+                                                        </p>
+                                                    </div>
+                                                </div>
+                                                {settings.auth_token_masked && (
+                                                    <span className="rounded-lg bg-muted px-2.5 py-1 font-mono text-[11px] text-muted-foreground">
+                                                        {settings.auth_token_masked}
+                                                    </span>
+                                                )}
+                                            </div>
+
+                                            {usage && (
+                                                <div className="border-t border-border/50 pt-3.5">
+                                                    <div className="flex items-center justify-between text-xs">
+                                                        <span className="text-muted-foreground">Monthly Bandwidth</span>
+                                                        <span className="font-mono font-medium tabular-nums text-foreground">
+                                                            {formatBytes(bwUsed, true)}
+                                                            {bwLimit > 0 ? ` / ${formatBytes(bwLimit, true)}` : ' · Unlimited'}
+                                                        </span>
+                                                    </div>
+                                                    {bwLimit > 0 && (
+                                                        <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                                                            <div
+                                                                className="h-full rounded-full bg-success-solid transition-all"
+                                                                style={{ width: `${bwPct}%` }}
+                                                            />
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            )}
+                                        </div>
+                                    ) : (
+                                        <div className="space-y-4 rounded-xl bg-background/70 p-4">
+                                            <div className="flex flex-wrap items-center justify-between gap-3">
+                                                <div>
+                                                    <p className="text-sm font-medium text-foreground">
+                                                        One-Click Browser Sign-In
+                                                    </p>
+                                                    <p className="mt-0.5 text-xs text-muted-foreground">
+                                                        Authorize via OAuth Device Flow to mint a scoped token for Desktop and CLI.
+                                                    </p>
+                                                </div>
+                                                <Button onClick={() => void handleStartDeviceLogin()}>
+                                                    <ExternalLink className="size-4" />
+                                                    Sign in via Browser
+                                                </Button>
+                                            </div>
+
+                                            {deviceSession && (
+                                                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-success/10 px-4 py-3 text-xs text-success">
+                                                    <span>
+                                                        Verification Code:{' '}
+                                                        <strong className="selectable font-mono text-sm">
+                                                            {deviceSession.user_code}
+                                                        </strong>
+                                                    </span>
+                                                    <span>{deviceStatus}</span>
+                                                </div>
+                                            )}
+
+                                            <div className="flex flex-wrap items-center gap-2 border-t border-border/50 pt-4">
+                                                <Input
+                                                    type="password"
+                                                    placeholder="Or paste an API token (tlp_live_…)"
+                                                    value={manualToken}
+                                                    onChange={(e) => setManualToken(e.target.value)}
+                                                    className="min-w-[220px] flex-1 font-mono text-xs"
+                                                />
+                                                <Button variant="secondary" onClick={() => void handleManualSignIn()}>
+                                                    <KeyRound className="size-3.5" />
+                                                    Connect Token
+                                                </Button>
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            </SectionCard>
+                        </>
+                    )}
+
+                    {section === 'appearance' && (
+                        <>
+                            <SectionCard
+                                icon={<Palette className="size-[18px]" />}
+                                title="Appearance"
+                                description="Choose how Telpora looks across Desktop and tray views."
+                            >
+                                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                                    {(
+                                        [
+                                            { id: 'light', label: 'Light' },
+                                            { id: 'dark', label: 'Dark' },
+                                            { id: 'system', label: 'System' },
+                                        ] as const
+                                    ).map((opt) => {
+                                        const selected = settings.desktop.theme === opt.id;
+                                        return (
+                                            <button
+                                                key={opt.id}
+                                                type="button"
+                                                onClick={() => void updateDesktopPref('theme', opt.id)}
+                                                className={`rounded-xl p-2.5 text-left transition-colors ${
+                                                    selected
+                                                        ? 'bg-foreground/[0.08] ring-1 ring-foreground/20'
+                                                        : 'bg-background/60 hover:bg-foreground/[0.04]'
+                                                }`}
+                                            >
+                                                {opt.id === 'system' ? (
+                                                    <div className="relative overflow-hidden rounded-lg">
+                                                        <ThemeMiniPreview mode="light" />
+                                                        <div className="absolute inset-0 [clip-path:inset(0_0_0_50%)]">
+                                                            <ThemeMiniPreview mode="dark" />
+                                                        </div>
+                                                    </div>
+                                                ) : (
+                                                    <ThemeMiniPreview mode={opt.id} />
+                                                )}
+                                                <div className="mt-2.5 flex items-center justify-between px-1 text-sm font-medium text-foreground">
+                                                    <span>{opt.label}</span>
+                                                    <Check className={`size-4 ${selected ? 'opacity-100' : 'opacity-0'}`} />
+                                                </div>
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                            </SectionCard>
+
+                            <SectionCard
+                                icon={<Bell className="size-[18px]" />}
+                                title="Behavior & Notifications"
+                                description="Control startup behavior, menu bar lifecycle, and native OS alerts."
+                            >
+                                <div className="divide-y divide-border/50">
+                                    <ToggleRow
+                                        title="Launch at login"
+                                        description="Start Telpora quietly in the background when you sign in to your computer."
+                                        checked={settings.desktop.launch_at_login}
+                                        onCheckedChange={(v) => void updateDesktopPref('launch_at_login', v)}
+                                    />
+                                    <ToggleRow
+                                        title="Keep running in Menu Bar / Tray"
+                                        description="Closing the main window hides it to the tray without disconnecting active tunnels."
+                                        checked={settings.desktop.close_to_tray}
+                                        onCheckedChange={(v) => void updateDesktopPref('close_to_tray', v)}
+                                    />
+                                    <ToggleRow
+                                        title="HTTP 5xx error alerts"
+                                        description="Show a native notification whenever a tunneled local app returns a 5xx response."
+                                        checked={settings.desktop.notify_on_5xx}
+                                        onCheckedChange={(v) => void updateDesktopPref('notify_on_5xx', v)}
+                                    />
+                                    <ToggleRow
+                                        title="Tunnel disconnect alerts"
+                                        description="Notify when a live tunnel loses edge connectivity unexpectedly."
+                                        checked={settings.desktop.notify_on_disconnect}
+                                        onCheckedChange={(v) => void updateDesktopPref('notify_on_disconnect', v)}
+                                    />
+                                    <ToggleRow
+                                        title="Inbox replay alerts"
+                                        description="Notify when queued offline webhooks finish replaying into your local service."
+                                        checked={settings.desktop.notify_on_inbox_replay}
+                                        onCheckedChange={(v) => void updateDesktopPref('notify_on_inbox_replay', v)}
+                                    />
+                                </div>
+                            </SectionCard>
+                        </>
+                    )}
+
+                    {section === 'cli' && (
+                        <>
+                            <SectionCard
+                                icon={<Terminal className="size-[18px]" />}
+                                title="Bundled telpora CLI"
+                                description="Link the embedded CLI binary onto PATH so terminal commands share config and tokens."
+                                action={
+                                    <Badge
+                                        variant={
+                                            cli.state === 'installed'
+                                                ? 'success'
+                                                : cli.state === 'standalone_detected'
+                                                  ? 'secondary'
+                                                  : 'warning'
+                                        }
+                                    >
+                                        {cli.state === 'installed'
+                                            ? 'Installed'
+                                            : cli.state === 'outdated'
+                                              ? 'Update Available'
+                                              : cli.state === 'standalone_detected'
+                                                ? 'Standalone CLI'
+                                                : cli.state === 'not_installed'
+                                                  ? 'Not Linked'
+                                                  : 'Dev Mode'}
+                                    </Badge>
+                                }
+                            >
+                                <div className="space-y-4">
+                                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-background/70 p-4">
+                                        <p className="font-mono text-xs text-muted-foreground">
+                                            {cli.state === 'installed' && `Linked at ${cli.link_path} → ${cli.target_path}`}
+                                            {cli.state === 'outdated' && `Outdated link at ${cli.link_path}`}
+                                            {cli.state === 'standalone_detected' &&
+                                                `Existing binary at ${cli.existing_path} (left untouched)`}
+                                            {cli.state === 'not_installed' && `Bundled binary ready at ${cli.bundled_path}`}
+                                            {cli.state === 'bundled_missing' &&
+                                                'Run ./scripts/build-sidecar.sh to stage the bundled binary.'}
+                                        </p>
+                                        <div className="flex items-center gap-2">
+                                            <Button
+                                                size="sm"
+                                                onClick={() =>
+                                                    void cliInstall()
+                                                        .then((s) => {
+                                                            setCli(s);
+                                                            setNotice('Installed telpora CLI symlink onto PATH.');
+                                                        })
+                                                        .catch((e) => setError(String(e)))
+                                                }
+                                            >
+                                                Install / Reinstall
+                                            </Button>
+                                            {cli.state === 'installed' && (
+                                                <Button
+                                                    variant="outline"
+                                                    size="sm"
+                                                    onClick={() =>
+                                                        void cliUninstall()
+                                                            .then((s) => {
+                                                                setCli(s);
+                                                                setNotice('Removed Desktop-managed CLI symlink.');
+                                                            })
+                                                            .catch((e) => setError(String(e)))
+                                                    }
+                                                >
+                                                    Unlink
+                                                </Button>
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    <div className="divide-y divide-border/50">
+                                        <ToggleRow
+                                            title="Auto-install CLI on first launch"
+                                            description="Automatically ensure the telpora command is available in your shell PATH."
+                                            checked={settings.desktop.auto_install_cli}
+                                            onCheckedChange={(v) => void updateDesktopPref('auto_install_cli', v)}
+                                        />
+                                    </div>
+                                </div>
+                            </SectionCard>
+
+                            <SectionCard
+                                icon={<SlidersHorizontal className="size-[18px]" />}
+                                title="Local Runtime"
+                                description="Active defaults read from ~/.config/telpora/config.toml."
+                            >
+                                <div className="divide-y divide-border/50 text-xs">
+                                    <div className="flex items-center justify-between py-3 first:pt-0">
+                                        <span className="text-muted-foreground">Default Region</span>
+                                        <span className="font-mono font-medium text-foreground">
+                                            {settings.default_region}
+                                        </span>
+                                    </div>
+                                    <div className="flex items-center justify-between py-3">
+                                        <span className="text-muted-foreground">Local Inspector Port</span>
+                                        <span className="font-mono font-medium tabular-nums text-foreground">
+                                            {settings.inspector_port}
+                                        </span>
+                                    </div>
+                                    <div className="flex items-center justify-between py-3 last:pb-0">
+                                        <span className="text-muted-foreground">Ring Buffer Capacity</span>
+                                        <span className="font-mono font-medium tabular-nums text-foreground">
+                                            {settings.max_logged_requests} requests
+                                        </span>
+                                    </div>
+                                </div>
+                            </SectionCard>
+                        </>
+                    )}
+
+                    {section === 'decoders' && (
+                        <SectionCard
+                            icon={<Code2 className="size-[18px]" />}
+                            title="Webhook Decoder Studio"
+                            description="Inspect built-in decoders or author, live-test, and hot-reload custom TOML decoders."
+                            action={
+                                <Button
+                                    variant="secondary"
+                                    size="sm"
+                                    onClick={() => {
+                                        setSelectedDecoderStem('custom-provider');
+                                        setDecoderToml(SAMPLE_CUSTOM_DECODER);
+                                    }}
+                                >
+                                    <Plus className="size-3.5" />
+                                    New Decoder
+                                </Button>
+                            }
+                        >
+                            <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+                                <div className="xl:col-span-4">
+                                    <div className="max-h-80 divide-y divide-border/50 overflow-y-auto rounded-xl bg-background/70">
+                                        {decoders.map((d) => {
+                                            const active = selectedDecoderStem === d.id;
+                                            return (
+                                                <div
+                                                    key={`${d.source}-${d.id}`}
+                                                    className={`flex items-center justify-between gap-2 px-3 py-2.5 transition-colors ${
+                                                        active ? 'bg-foreground/[0.06]' : 'hover:bg-foreground/[0.03]'
+                                                    }`}
+                                                >
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            setSelectedDecoderStem(d.id);
+                                                            setDecoderToml(d.raw_toml);
+                                                        }}
+                                                        className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                                                    >
+                                                        <span
+                                                            className="size-2.5 shrink-0 rounded-full"
+                                                            style={{ backgroundColor: d.badge_color }}
+                                                        />
+                                                        <span className="truncate text-xs font-medium text-foreground">
+                                                            {d.title}
+                                                        </span>
+                                                        <Badge variant="secondary" className="text-[10px]">
+                                                            {d.is_builtin ? 'built-in' : 'custom'}
+                                                        </Badge>
+                                                    </button>
+                                                    {!d.is_builtin && (
+                                                        <Button
+                                                            variant="ghost"
+                                                            size="icon-xs"
+                                                            onClick={() =>
+                                                                void decodersDelete(d.id).then(() =>
+                                                                    decodersList().then(setDecoders),
+                                                                )
+                                                            }
+                                                        >
+                                                            <Trash2 className="size-3.5 text-muted-foreground" />
+                                                        </Button>
+                                                    )}
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+
+                                <div className="space-y-3 xl:col-span-8">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <Input
+                                            value={selectedDecoderStem}
+                                            onChange={(e) => setSelectedDecoderStem(e.target.value)}
+                                            placeholder="decoder-filename"
+                                            className="w-44 font-mono text-xs"
+                                        />
+                                        <Select
+                                            value={testEntryId}
+                                            onChange={(e) => setTestEntryId(e.target.value)}
+                                            className="min-w-[180px] flex-1 font-mono"
+                                        >
+                                            <option value="">Built-in sample payload</option>
+                                            {entries.slice(0, 20).map((e) => (
+                                                <option key={e.id} value={e.id}>
+                                                    {e.method} {e.path}
+                                                </option>
+                                            ))}
+                                        </Select>
+                                        <Button variant="secondary" size="sm" onClick={() => void handleTestDecoder()}>
+                                            <Play className="size-3.5" />
+                                            Test
+                                        </Button>
+                                        <Button size="sm" onClick={() => void handleSaveDecoder()}>
+                                            <Check className="size-3.5" />
+                                            Save
+                                        </Button>
+                                    </div>
+
+                                    <Textarea
+                                        rows={11}
+                                        value={decoderToml}
+                                        onChange={(e) => setDecoderToml(e.target.value)}
+                                        className="font-mono text-xs"
+                                    />
+
+                                    {testOutput !== undefined && (
+                                        <div className="rounded-xl bg-background/80 p-3.5 font-mono text-xs">
+                                            {testOutput ? (
+                                                <pre className="overflow-x-auto whitespace-pre-wrap text-foreground">
+                                                    {JSON.stringify(testOutput, null, 2)}
+                                                </pre>
+                                            ) : (
+                                                <span className="text-muted-foreground">
+                                                    Decoder is valid, but did not match the tested request.
+                                                </span>
+                                            )}
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+                        </SectionCard>
+                    )}
+
+                    {section === 'updates' && (
+                        <SectionCard
+                            icon={<Sparkles className="size-[18px]" />}
+                            title="Software Updates"
+                            description={`Telpora Desktop v${settings.app_version}`}
+                            action={
+                                <Button variant="secondary" size="sm" onClick={() => void handleCheckUpdates()}>
+                                    <RefreshCw className="size-3.5" />
+                                    Check for Updates
+                                </Button>
+                            }
+                        >
+                            {updateInfo ? (
+                                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-background/70 p-4 text-xs">
+                                    <div className="flex items-center gap-2.5">
+                                        <span className="size-2.5 rounded-full border-2 border-success-solid" />
+                                        <span className="font-medium text-foreground">
+                                            {updateInfo.update_available && updateInfo.latest
+                                                ? `Version ${updateInfo.latest.latest_version} is available.`
+                                                : `You are up to date on v${updateInfo.current_version}.`}
+                                        </span>
+                                    </div>
+                                    {updateInfo.update_available && updateInfo.latest && (
+                                        <Button
+                                            size="sm"
+                                            onClick={() => void openExternalUrl(updateInfo.latest!.release_url)}
+                                        >
+                                            <Download className="size-3.5" />
+                                            Download Release
                                         </Button>
                                     )}
                                 </div>
-                            ))}
-                        </div>
-                    </div>
-
-                    <div className="col-span-8 space-y-2.5">
-                        <div className="flex items-center gap-2">
-                            <Input
-                                value={selectedDecoderStem}
-                                onChange={(e) => setSelectedDecoderStem(e.target.value)}
-                                placeholder="decoder-filename"
-                                className="w-48 font-mono"
-                            />
-                            <Select
-                                value={testEntryId}
-                                onChange={(e) => setTestEntryId(e.target.value)}
-                                className="flex-1 font-mono"
-                            >
-                                <option value="">Test against built-in sample payload</option>
-                                {entries.slice(0, 20).map((e) => (
-                                    <option key={e.id} value={e.id}>
-                                        {e.method} {e.path}
-                                    </option>
-                                ))}
-                            </Select>
-                            <Button variant="outline" size="sm" onClick={() => void handleTestDecoder()}>
-                                <Play className="size-3.5" /> Test
-                            </Button>
-                            <Button variant="accent" size="sm" onClick={() => void handleSaveDecoder()}>
-                                <Check className="size-3.5" /> Save
-                            </Button>
-                        </div>
-                        <Textarea
-                            rows={11}
-                            value={decoderToml}
-                            onChange={(e) => setDecoderToml(e.target.value)}
-                            className="font-mono text-[11px]"
-                        />
-                        {testOutput !== undefined && (
-                            <div className="rounded-md border border-border bg-muted/40 p-2.5 font-mono text-[11px]">
-                                {testOutput ? (
-                                    <pre className="whitespace-pre-wrap">{JSON.stringify(testOutput, null, 2)}</pre>
-                                ) : (
-                                    <span className="text-muted-foreground">Decoder valid, but did not match the tested request.</span>
-                                )}
-                            </div>
-                        )}
-                    </div>
-                </CardContent>
-            </Card>
-
-            {/* App & CLI Updater */}
-            <Card>
-                <CardHeader>
-                    <div>
-                        <CardTitle>Updates</CardTitle>
-                        <CardDescription>Current desktop version: v{settings.app_version}</CardDescription>
-                    </div>
-                    <Button variant="outline" size="xs" onClick={() => void handleCheckUpdates()}>
-                        <RefreshCw className="size-3" /> Check for Updates
-                    </Button>
-                </CardHeader>
-                {updateInfo && (
-                    <CardContent className="flex items-center justify-between text-xs">
-                        <span>
-                            {updateInfo.update_available && updateInfo.latest
-                                ? `Version ${updateInfo.latest.latest_version} is available.`
-                                : `You are up to date on v${updateInfo.current_version}.`}
-                        </span>
-                        {updateInfo.update_available && updateInfo.latest && (
-                            <Button
-                                variant="accent"
-                                size="xs"
-                                onClick={() => void openExternalUrl(updateInfo.latest!.release_url)}
-                            >
-                                <Download className="size-3" /> Download Release
-                            </Button>
-                        )}
-                    </CardContent>
-                )}
-            </Card>
+                            ) : (
+                                <div className="flex items-center gap-2.5 text-xs text-muted-foreground">
+                                    <Globe className="size-4" />
+                                    <span>Checks GitHub releases for signed Telpora Desktop and CLI updates.</span>
+                                </div>
+                            )}
+                        </SectionCard>
+                    )}
+                </div>
+            </div>
         </div>
     );
 }

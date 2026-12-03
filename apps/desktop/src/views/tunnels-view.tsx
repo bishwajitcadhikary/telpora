@@ -1,27 +1,44 @@
+import { Button } from '@telpora/ui/button';
 import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuSeparator,
+    DropdownMenuTrigger,
+} from '@telpora/ui/dropdown-menu';
+import { PageHeader } from '@telpora/ui/page-header';
+import { UnderlineTabs } from '@telpora/ui/underline-tabs';
+import {
+    Activity,
+    ArrowRight,
     Check,
     Copy,
     ExternalLink,
     FolderUp,
     Globe,
+    MoreHorizontal,
     Network,
     Plus,
     QrCode,
+    Radio,
     RefreshCw,
+    Server,
+    SlidersHorizontal,
     Square,
+    Terminal,
     Zap,
 } from 'lucide-react';
 import { useState } from 'react';
 
-import { Badge } from '@telpora/ui/badge';
-import { Button } from '@telpora/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@telpora/ui/card';
 import { copyToClipboard, openExternalUrl, pickFolderDialog } from '@/lib/tauri';
 import type { DiscoveredService, ManagedTunnelSnapshot } from '@/lib/types';
+
+type TunnelsTab = 'tunnels' | 'services' | 'static';
 
 interface TunnelsViewProps {
     tunnels: ManagedTunnelSnapshot[];
     services: DiscoveredService[];
+    defaultRegion: string;
     draggingFolder: boolean;
     onOpenQuickShare: (preset?: { mode?: 'http' | 'tcp' | 'static'; target?: string; subdomain?: string }) => void;
     onShareFolder: (folderPath: string) => Promise<void>;
@@ -35,6 +52,7 @@ interface TunnelsViewProps {
 export function TunnelsView({
     tunnels,
     services,
+    defaultRegion,
     draggingFolder,
     onOpenQuickShare,
     onShareFolder,
@@ -44,9 +62,14 @@ export function TunnelsView({
     onRefreshServices,
     onShowQr,
 }: TunnelsViewProps) {
+    const [activeTab, setActiveTab] = useState<TunnelsTab>(tunnels.length > 0 ? 'tunnels' : 'services');
     const [copiedId, setCopiedId] = useState<string | null>(null);
     const [sharingServiceId, setSharingServiceId] = useState<string | null>(null);
     const [scanning, setScanning] = useState(false);
+
+    const onlineCount = tunnels.filter((t) => t.status === 'connected').length;
+    const totalCount = tunnels.length;
+    const onlinePct = totalCount > 0 ? Math.round((onlineCount / totalCount) * 100) : 0;
 
     async function handleCopy(id: string, url: string) {
         await copyToClipboard(url);
@@ -65,6 +88,7 @@ export function TunnelsView({
         setSharingServiceId(svc.id);
         try {
             await onShareService(svc);
+            setActiveTab('tunnels');
         } finally {
             setSharingServiceId(null);
         }
@@ -80,258 +104,419 @@ export function TunnelsView({
     }
 
     return (
-        <div className="space-y-5">
-            {/* Header Bar */}
-            <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                    <h1 className="text-base font-semibold tracking-tight">Tunnels &amp; Local Services</h1>
-                    <p className="text-xs text-muted-foreground">
-                        Expose localhost HTTP, WebSockets, raw TCP ports, or static build folders through Telpora edge nodes.
-                    </p>
-                </div>
-                <div className="flex items-center gap-2">
-                    {tunnels.length > 0 && (
-                        <Button variant="outline" size="sm" onClick={() => void onStopAll()}>
-                            <Square className="size-3 text-destructive" /> Stop All ({tunnels.length})
+        <div>
+            <PageHeader
+                title="Tunnels"
+                description="Manage local services, active multiplexed tunnels, and static folder shares."
+                actions={
+                    <>
+                        <Button
+                            variant="ghost"
+                            size="icon"
+                            disabled={scanning}
+                            aria-label="Rescan local services"
+                            title="Rescan local services"
+                            onClick={() => void handleScan()}
+                        >
+                            <RefreshCw className={`size-4 ${scanning ? 'animate-spin' : ''}`} />
                         </Button>
-                    )}
-                    <Button variant="outline" size="sm" onClick={() => void handlePickFolder()}>
-                        <FolderUp className="size-3.5 text-accent" /> Share Folder
-                    </Button>
-                    <Button variant="accent" size="sm" onClick={() => onOpenQuickShare()}>
-                        <Plus className="size-3.5" /> New Tunnel
-                    </Button>
-                </div>
-            </div>
+                        {tunnels.length > 0 && (
+                            <Button variant="outline" size="sm" onClick={() => void onStopAll()}>
+                                <Square className="size-3 text-destructive" />
+                                Stop All
+                            </Button>
+                        )}
+                        <Button onClick={() => onOpenQuickShare()}>
+                            <Plus className="size-4" />
+                            New Tunnel
+                        </Button>
+                    </>
+                }
+            />
 
-            {/* Active Tunnels */}
-            <Card>
-                <CardHeader>
-                    <div>
-                        <CardTitle>Active Tunnels</CardTitle>
-                        <CardDescription>Live multiplexed WSS + Yamux connections managed by this desktop app.</CardDescription>
-                    </div>
-                    <Badge variant={tunnels.some((t) => t.status === 'connected') ? 'success' : 'secondary'}>
-                        {tunnels.filter((t) => t.status === 'connected').length} online / {tunnels.length} total
-                    </Badge>
-                </CardHeader>
-                <CardContent className="p-0">
-                    {tunnels.length === 0 ? (
-                        <div className="flex flex-col items-center justify-center gap-2 px-6 py-10 text-center">
-                            <Globe className="size-7 text-muted-foreground/50" />
-                            <p className="text-xs font-medium text-foreground">No active tunnels</p>
-                            <p className="max-w-sm text-xs text-muted-foreground">
-                                Click <strong>New Tunnel</strong>, share a detected local service below, or drop any folder into the dropzone.
-                            </p>
-                        </div>
-                    ) : (
-                        <div className="divide-y divide-border">
-                            {tunnels.map((tunnel) => {
-                                const primaryUrl = tunnel.public_urls[0] ?? '';
-                                return (
-                                    <div key={tunnel.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-                                        <div className="min-w-0 flex-1 space-y-1">
-                                            <div className="flex flex-wrap items-center gap-2">
-                                                <span
-                                                    className={`size-2 rounded-full ${
-                                                        tunnel.status === 'connected'
-                                                            ? 'bg-accent shadow-[0_0_8px_var(--brand-signal)]'
-                                                            : tunnel.status === 'error'
-                                                              ? 'bg-destructive'
-                                                              : 'bg-amber-500'
-                                                    }`}
-                                                />
-                                                <span className="text-xs font-semibold text-foreground">{tunnel.name}</span>
-                                                <Badge variant="outline" className="font-mono text-[10px] uppercase">
-                                                    {tunnel.kind}
-                                                </Badge>
-                                                <Badge
-                                                    variant={
-                                                        tunnel.status === 'connected'
-                                                            ? 'success'
-                                                            : tunnel.status === 'error'
-                                                              ? 'destructive'
-                                                              : 'warning'
-                                                    }
-                                                >
-                                                    {tunnel.status}
-                                                </Badge>
-                                                <span className="font-mono text-[11px] text-muted-foreground">{tunnel.region}</span>
-                                            </div>
+            <UnderlineTabs
+                className="mb-6"
+                value={activeTab}
+                onChange={setActiveTab}
+                tabs={[
+                    {
+                        key: 'tunnels',
+                        label: 'Active Tunnels',
+                        icon: <Radio className="size-4" />,
+                        count: tunnels.length,
+                    },
+                    {
+                        key: 'services',
+                        label: 'Local Services',
+                        icon: <Server className="size-4" />,
+                        count: services.length,
+                    },
+                    {
+                        key: 'static',
+                        label: 'Static Folder',
+                        icon: <FolderUp className="size-4" />,
+                    },
+                ]}
+            />
 
-                                            <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
-                                                {tunnel.public_urls.length > 0 ? (
-                                                    tunnel.public_urls.map((url) => (
-                                                        <span
-                                                            key={url}
-                                                            className="selectable rounded bg-muted px-1.5 py-0.5 text-[11px] text-foreground"
-                                                        >
-                                                            {url}
-                                                        </span>
-                                                    ))
-                                                ) : (
-                                                    <span className="text-[11px] text-muted-foreground">Connecting to edge…</span>
-                                                )}
-                                                <span className="text-[11px] text-muted-foreground">→ {tunnel.local_target}</span>
-                                            </div>
-
-                                            {tunnel.motd && (
-                                                <p className="text-[11px] text-muted-foreground">{tunnel.motd}</p>
-                                            )}
-                                            {tunnel.last_error && (
-                                                <p className="text-[11px] text-destructive">{tunnel.last_error}</p>
-                                            )}
-                                        </div>
-
-                                        <div className="flex shrink-0 items-center gap-1.5">
-                                            {primaryUrl && (
-                                                <>
-                                                    <Button
-                                                        variant="outline"
-                                                        size="xs"
-                                                        onClick={() => void handleCopy(tunnel.id, primaryUrl)}
-                                                    >
-                                                        {copiedId === tunnel.id ? (
-                                                            <Check className="size-3 text-accent" />
-                                                        ) : (
-                                                            <Copy className="size-3" />
-                                                        )}
-                                                        {copiedId === tunnel.id ? 'Copied' : 'Copy'}
-                                                    </Button>
-                                                    {tunnel.kind !== 'tcp' && (
-                                                        <>
-                                                            <Button
-                                                                variant="outline"
-                                                                size="xs"
-                                                                onClick={() => onShowQr(primaryUrl)}
-                                                            >
-                                                                <QrCode className="size-3" /> QR
-                                                            </Button>
-                                                            <Button
-                                                                variant="outline"
-                                                                size="xs"
-                                                                onClick={() => void openExternalUrl(primaryUrl)}
-                                                            >
-                                                                <ExternalLink className="size-3" /> Open
-                                                            </Button>
-                                                        </>
-                                                    )}
-                                                </>
-                                            )}
+            {/* Two-Column Openship Layout: Seamless List Card (Left) + Sticky Quick Info Rail (Right) */}
+            <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_320px]">
+                {/* LEFT COLUMN */}
+                <div className="min-w-0">
+                    {activeTab === 'tunnels' && (
+                        <div className="divide-y divide-border/50 rounded-2xl bg-card">
+                            {tunnels.length === 0 ? (
+                                <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
+                                    <div className="mb-3 flex size-11 items-center justify-center rounded-2xl bg-muted">
+                                        <Globe className="size-5 text-muted-foreground" />
+                                    </div>
+                                    <p className="text-sm font-medium text-foreground">No active tunnels</p>
+                                    <p className="mt-1 max-w-sm text-xs text-muted-foreground">
+                                        Create a new tunnel or expose any detected local service in one click.
+                                    </p>
+                                    <div className="mt-5 flex items-center gap-2">
+                                        <Button size="sm" onClick={() => onOpenQuickShare()}>
+                                            <Plus className="size-3.5" />
+                                            New Tunnel
+                                        </Button>
+                                        {services.length > 0 && (
                                             <Button
-                                                variant="destructive"
-                                                size="xs"
-                                                onClick={() => void onStopTunnel(tunnel.id)}
+                                                variant="outline"
+                                                size="sm"
+                                                onClick={() => setActiveTab('services')}
                                             >
-                                                <Square className="size-3" /> Stop
+                                                Browse {services.length} Local Services
                                             </Button>
-                                        </div>
-                                    </div>
-                                );
-                            })}
-                        </div>
-                    )}
-                </CardContent>
-            </Card>
-
-            {/* Drag-and-Drop Static Folder Zone */}
-            <button
-                type="button"
-                onClick={() => void handlePickFolder()}
-                className={`flex w-full cursor-pointer items-center justify-between gap-4 rounded-lg border-2 border-dashed px-5 py-4 text-left transition-colors ${
-                    draggingFolder
-                        ? 'border-accent bg-accent/12'
-                        : 'border-border bg-card/70 hover:border-accent/60 hover:bg-muted/30'
-                }`}
-            >
-                <div className="flex items-center gap-3">
-                    <div className="flex size-9 items-center justify-center rounded-lg bg-accent/15 text-accent">
-                        <FolderUp className="size-4" />
-                    </div>
-                    <div>
-                        <p className="text-xs font-semibold text-foreground">
-                            {draggingFolder ? 'Drop folder now to publish immediately' : 'Drag & drop any static folder here'}
-                        </p>
-                        <p className="text-[11px] text-muted-foreground">
-                            Serves `dist/`, Storybook, or static HTML directly from Telpora’s embedded Range/ETag/SPA server — no external HTTP server required.
-                        </p>
-                    </div>
-                </div>
-                <span className="shrink-0 rounded-md border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground">
-                    Browse Folder
-                </span>
-            </button>
-
-            {/* Auto-Detected Local Services */}
-            <Card>
-                <CardHeader>
-                    <div>
-                        <CardTitle>Detected Local Services</CardTitle>
-                        <CardDescription>
-                            Scans Laravel Herd / Valet sites, Docker containers, Vite servers, and open localhost dev ports.
-                        </CardDescription>
-                    </div>
-                    <Button variant="outline" size="xs" disabled={scanning} onClick={() => void handleScan()}>
-                        <RefreshCw className={`size-3 ${scanning ? 'animate-spin' : ''}`} /> Rescan
-                    </Button>
-                </CardHeader>
-                <CardContent className="p-0">
-                    {services.length === 0 ? (
-                        <div className="px-4 py-8 text-center text-xs text-muted-foreground">
-                            No running local servers found. Start a dev server (e.g. `:3000`, `:5173`, `:8000`, Docker, Herd) and click Rescan.
-                        </div>
-                    ) : (
-                        <div className="grid divide-y divide-border sm:grid-cols-2 sm:divide-y-0">
-                            {services.map((svc) => (
-                                <div
-                                    key={svc.id}
-                                    className="flex items-center justify-between gap-3 border-b border-border px-4 py-3 odd:sm:border-r"
-                                >
-                                    <div className="min-w-0">
-                                        <div className="flex items-center gap-1.5">
-                                            {svc.protocol === 'tcp' ? (
-                                                <Network className="size-3.5 shrink-0 text-amber-500" />
-                                            ) : (
-                                                <Zap className="size-3.5 shrink-0 text-accent" />
-                                            )}
-                                            <span className="truncate text-xs font-semibold text-foreground">{svc.name}</span>
-                                            <Badge variant="outline" className="font-mono text-[10px] uppercase">
-                                                {svc.source}
-                                            </Badge>
-                                        </div>
-                                        <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
-                                            {svc.target} · {svc.detail}
-                                        </p>
-                                    </div>
-                                    <div className="flex shrink-0 items-center gap-1.5">
-                                        <Button
-                                            variant="ghost"
-                                            size="xs"
-                                            onClick={() =>
-                                                onOpenQuickShare({
-                                                    mode: svc.protocol === 'tcp' ? 'tcp' : 'http',
-                                                    target: svc.target,
-                                                    subdomain: svc.suggested_subdomain ?? '',
-                                                })
-                                            }
-                                        >
-                                            Configure
-                                        </Button>
-                                        <Button
-                                            variant="accent"
-                                            size="xs"
-                                            disabled={sharingServiceId === svc.id}
-                                            onClick={() => void handleShare(svc)}
-                                        >
-                                            {sharingServiceId === svc.id ? 'Starting…' : 'Share'}
-                                        </Button>
+                                        )}
                                     </div>
                                 </div>
-                            ))}
+                            ) : (
+                                tunnels.map((tunnel) => {
+                                    const primaryUrl = tunnel.public_urls[0] ?? '';
+                                    const connected = tunnel.status === 'connected';
+                                    const failed = tunnel.status === 'error';
+                                    return (
+                                        <div
+                                            key={tunnel.id}
+                                            className="group flex items-center gap-3.5 px-5 py-3.5 transition-colors hover:bg-foreground/[0.025]"
+                                        >
+                                            <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-muted">
+                                                <Network className="size-[18px] text-foreground/75" />
+                                            </div>
+
+                                            <div className="min-w-0 flex-1">
+                                                <div className="flex items-center gap-2">
+                                                    <p className="truncate text-sm font-medium text-foreground">
+                                                        {tunnel.name}
+                                                    </p>
+                                                    <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[10px] uppercase text-muted-foreground">
+                                                        {tunnel.kind}
+                                                    </span>
+                                                </div>
+                                                <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">
+                                                    {primaryUrl || tunnel.local_target}
+                                                </p>
+                                                {tunnel.last_error && (
+                                                    <p className="mt-1 text-xs text-destructive">{tunnel.last_error}</p>
+                                                )}
+                                            </div>
+
+                                            <span className="hidden rounded-md bg-muted px-2 py-0.5 font-mono text-xs text-muted-foreground sm:inline-flex">
+                                                {tunnel.region}
+                                            </span>
+
+                                            <span
+                                                className={`inline-flex shrink-0 items-center gap-1.5 text-xs font-medium ${
+                                                    connected
+                                                        ? 'text-success'
+                                                        : failed
+                                                          ? 'text-destructive'
+                                                          : 'text-warning'
+                                                }`}
+                                            >
+                                                <span
+                                                    className={`size-2.5 rounded-full border-2 ${
+                                                        connected
+                                                            ? 'border-success-solid'
+                                                            : failed
+                                                              ? 'border-destructive'
+                                                              : 'border-warning animate-pulse'
+                                                    }`}
+                                                />
+                                                {connected ? 'Online' : tunnel.status}
+                                            </span>
+
+                                            <DropdownMenu>
+                                                <DropdownMenuTrigger
+                                                    render={
+                                                        <Button
+                                                            variant="ghost"
+                                                            size="icon-sm"
+                                                            aria-label={`Actions for ${tunnel.name}`}
+                                                        >
+                                                            <MoreHorizontal className="size-4" />
+                                                        </Button>
+                                                    }
+                                                />
+                                                <DropdownMenuContent align="end">
+                                                    {primaryUrl && (
+                                                        <>
+                                                            <DropdownMenuItem
+                                                                onClick={() => void handleCopy(tunnel.id, primaryUrl)}
+                                                            >
+                                                                {copiedId === tunnel.id ? (
+                                                                    <Check className="size-4 text-success" />
+                                                                ) : (
+                                                                    <Copy className="size-4" />
+                                                                )}
+                                                                Copy public URL
+                                                            </DropdownMenuItem>
+                                                            <DropdownMenuItem
+                                                                onClick={() => void openExternalUrl(primaryUrl)}
+                                                            >
+                                                                <ExternalLink className="size-4" />
+                                                                Open in browser
+                                                            </DropdownMenuItem>
+                                                            <DropdownMenuItem onClick={() => onShowQr(primaryUrl)}>
+                                                                <QrCode className="size-4" />
+                                                                Show QR code
+                                                            </DropdownMenuItem>
+                                                            <DropdownMenuSeparator />
+                                                        </>
+                                                    )}
+                                                    <DropdownMenuItem
+                                                        variant="destructive"
+                                                        onClick={() => void onStopTunnel(tunnel.id)}
+                                                    >
+                                                        <Square className="size-4" />
+                                                        Stop tunnel
+                                                    </DropdownMenuItem>
+                                                </DropdownMenuContent>
+                                            </DropdownMenu>
+                                        </div>
+                                    );
+                                })
+                            )}
                         </div>
                     )}
-                </CardContent>
-            </Card>
+
+                    {activeTab === 'services' && (
+                        <div className="divide-y divide-border/50 rounded-2xl bg-card">
+                            {services.length === 0 ? (
+                                <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
+                                    <div className="mb-3 flex size-11 items-center justify-center rounded-2xl bg-muted">
+                                        <Server className="size-5 text-muted-foreground" />
+                                    </div>
+                                    <p className="text-sm font-medium text-foreground">No local dev services detected</p>
+                                    <p className="mt-1 max-w-sm text-xs text-muted-foreground">
+                                        Start Vite, Laravel Herd/Valet, Next.js, or Docker containers, then click refresh.
+                                    </p>
+                                </div>
+                            ) : (
+                                services.map((svc) => {
+                                    const busy = sharingServiceId === svc.id;
+                                    return (
+                                        <div
+                                            key={svc.id}
+                                            className="group flex items-center gap-3.5 px-5 py-3.5 transition-colors hover:bg-foreground/[0.025]"
+                                        >
+                                            <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-muted">
+                                                <Zap className="size-[17px] text-foreground/75" />
+                                            </div>
+
+                                            <div className="min-w-0 flex-1">
+                                                <p className="truncate text-sm font-medium text-foreground">
+                                                    {svc.name}
+                                                </p>
+                                                <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">
+                                                    {svc.target}
+                                                </p>
+                                            </div>
+
+                                            <span className="hidden rounded-md bg-muted px-2 py-0.5 text-xs uppercase text-muted-foreground sm:inline-flex">
+                                                {svc.source}
+                                            </span>
+
+                                            <button
+                                                type="button"
+                                                disabled={busy}
+                                                onClick={() => void handleShare(svc)}
+                                                className="inline-flex shrink-0 items-center gap-1.5 text-xs font-medium text-success transition-opacity hover:opacity-80 disabled:opacity-50"
+                                            >
+                                                <span className="size-2.5 rounded-full border-2 border-success-solid" />
+                                                <span>{busy ? 'Starting…' : 'Expose'}</span>
+                                                <ArrowRight className="size-3.5 text-muted-foreground/50 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground" />
+                                            </button>
+
+                                            <DropdownMenu>
+                                                <DropdownMenuTrigger
+                                                    render={
+                                                        <Button
+                                                            variant="ghost"
+                                                            size="icon-sm"
+                                                            aria-label={`Options for ${svc.name}`}
+                                                        >
+                                                            <MoreHorizontal className="size-4" />
+                                                        </Button>
+                                                    }
+                                                />
+                                                <DropdownMenuContent align="end">
+                                                    <DropdownMenuItem onClick={() => void handleShare(svc)}>
+                                                        <Radio className="size-4" />
+                                                        Quick expose
+                                                    </DropdownMenuItem>
+                                                    <DropdownMenuItem
+                                                        onClick={() =>
+                                                            onOpenQuickShare({
+                                                                mode: svc.protocol === 'tcp' ? 'tcp' : 'http',
+                                                                target: svc.target,
+                                                                subdomain: svc.suggested_subdomain ?? '',
+                                                            })
+                                                        }
+                                                    >
+                                                        <SlidersHorizontal className="size-4" />
+                                                        Configure policies…
+                                                    </DropdownMenuItem>
+                                                </DropdownMenuContent>
+                                            </DropdownMenu>
+                                        </div>
+                                    );
+                                })
+                            )}
+                        </div>
+                    )}
+
+                    {activeTab === 'static' && (
+                        <div
+                            className={`rounded-2xl bg-card p-8 text-center transition-colors ${
+                                draggingFolder ? 'ring-2 ring-success-solid' : ''
+                            }`}
+                        >
+                            <div className="mx-auto mb-3 flex size-12 items-center justify-center rounded-2xl bg-muted">
+                                <FolderUp className="size-5 text-foreground/80" />
+                            </div>
+                            <p className="text-sm font-medium text-foreground">
+                                {draggingFolder
+                                    ? 'Release folder to publish over HTTPS'
+                                    : 'Drop any static build folder anywhere on this window'}
+                            </p>
+                            <p className="mx-auto mt-1 max-w-md text-xs text-muted-foreground">
+                                Serves <code className="font-mono text-foreground/80">dist/</code>, Storybook, or plain
+                                HTML directly from Telpora&apos;s embedded Range/ETag/SPA server with zero external HTTP
+                                server required.
+                            </p>
+                            <div className="mt-5">
+                                <Button size="sm" onClick={() => void handlePickFolder()}>
+                                    <FolderUp className="size-3.5" />
+                                    Browse Folder
+                                </Button>
+                            </div>
+                        </div>
+                    )}
+                </div>
+
+                {/* RIGHT COLUMN — Sticky Quick Info & Runtime Cards (Exact Openship Geometry) */}
+                <div className="space-y-4 xl:sticky xl:top-6 xl:self-start">
+                    <div className="rounded-2xl bg-card">
+                        <div className="flex items-center gap-3 border-b border-border/50 px-5 py-4">
+                            <div className="flex size-9 items-center justify-center rounded-xl bg-muted">
+                                <Activity className="size-[18px] text-muted-foreground" />
+                            </div>
+                            <div>
+                                <h2 className="text-[15px] font-semibold text-foreground">Quick Info</h2>
+                                <p className="text-xs text-muted-foreground">Runtime overview</p>
+                            </div>
+                        </div>
+                        <div className="space-y-5 p-5">
+                            <div>
+                                <div className="flex items-baseline justify-between">
+                                    <div className="flex items-baseline gap-1.5">
+                                        <span className="text-2xl font-semibold tabular-nums text-foreground">
+                                            {onlineCount}
+                                        </span>
+                                        <span className="text-xs text-muted-foreground">
+                                            / {totalCount} Online
+                                        </span>
+                                    </div>
+                                    <span className="text-xs text-muted-foreground tabular-nums">{onlinePct}%</span>
+                                </div>
+                                <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                                    <div
+                                        className="h-full rounded-full bg-success-solid transition-all duration-300"
+                                        style={{ width: `${onlinePct}%` }}
+                                    />
+                                </div>
+                            </div>
+
+                            <div className="space-y-2.5 border-t border-border/50 pt-4 text-xs">
+                                <div className="flex items-center justify-between">
+                                    <span className="flex items-center gap-2 text-muted-foreground">
+                                        <Radio className="size-3.5" />
+                                        Active Tunnels
+                                    </span>
+                                    <span className="font-medium tabular-nums text-foreground">{totalCount}</span>
+                                </div>
+                                <div className="flex items-center justify-between">
+                                    <span className="flex items-center gap-2 text-muted-foreground">
+                                        <Server className="size-3.5" />
+                                        Local Services
+                                    </span>
+                                    <span className="font-medium tabular-nums text-foreground">{services.length}</span>
+                                </div>
+                                <div className="flex items-center justify-between">
+                                    <span className="flex items-center gap-2 text-muted-foreground">
+                                        <Globe className="size-3.5" />
+                                        Edge Region
+                                    </span>
+                                    <span className="font-mono font-medium text-foreground">{defaultRegion}</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div className="rounded-2xl bg-card p-5">
+                        <div className="flex items-center justify-between gap-3">
+                            <div className="flex min-w-0 items-center gap-3">
+                                <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-muted">
+                                    <Terminal className="size-[18px] text-muted-foreground" />
+                                </div>
+                                <div className="min-w-0">
+                                    <p className="truncate text-[14px] font-semibold text-foreground">
+                                        Static &amp; Local Engine
+                                    </p>
+                                    <p className="truncate text-xs text-muted-foreground">
+                                        WSS + Yamux multiplexed runtime
+                                    </p>
+                                </div>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1">
+                                <Button
+                                    variant="ghost"
+                                    size="icon-sm"
+                                    title="Rescan services"
+                                    aria-label="Rescan services"
+                                    onClick={() => void handleScan()}
+                                >
+                                    <RefreshCw className={`size-3.5 ${scanning ? 'animate-spin' : ''}`} />
+                                </Button>
+                                <Button
+                                    variant="ghost"
+                                    size="icon-sm"
+                                    title="Browse static folder"
+                                    aria-label="Browse static folder"
+                                    onClick={() => void handlePickFolder()}
+                                >
+                                    <FolderUp className="size-3.5" />
+                                </Button>
+                            </div>
+                        </div>
+                        <div className="mt-4 flex items-center gap-2 border-t border-border/50 pt-3.5 text-xs text-muted-foreground">
+                            <span className="size-2.5 shrink-0 rounded-full border-2 border-success-solid" />
+                            <span>Drop any folder anywhere to share over HTTPS</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
         </div>
     );
 }

@@ -15,7 +15,7 @@ import {
     DialogTitle,
 } from '@telpora/ui/dialog';
 import { Input } from '@telpora/ui/input';
-import { toastManager } from '@/components/ui/toast';
+import { toast as toastManager } from '@telpora/ui/toast';
 import { AppLayout } from '@/layouts/app-layout';
 import type { CustomDomain, EffectiveLimits, Plan, Workspace } from '@/types/models';
 

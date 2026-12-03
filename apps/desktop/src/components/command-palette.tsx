@@ -76,7 +76,7 @@ export function CommandPalette({
                 group: 'Actions',
                 label: 'Share Local Port or Service…',
                 detail: 'Open HTTP / TCP / Static Quick Share',
-                icon: <Plus className="size-3.5 text-accent" />,
+                icon: <Plus className="size-3.5 text-brand-accent" />,
                 run: onOpenQuickShare,
             },
             {
@@ -84,7 +84,7 @@ export function CommandPalette({
                 group: 'Actions',
                 label: 'Publish Static Folder…',
                 detail: 'Pick directory & share over HTTPS',
-                icon: <FolderUp className="size-3.5 text-accent" />,
+                icon: <FolderUp className="size-3.5 text-brand-accent" />,
                 run: onShareFolder,
             },
         ];
@@ -119,7 +119,7 @@ export function CommandPalette({
                     group: 'Active Tunnels',
                     label: `Copy URL: ${t.name}`,
                     detail: url,
-                    icon: <Copy className="size-3.5 text-accent" />,
+                    icon: <Copy className="size-3.5 text-brand-accent" />,
                     run: () => onCopyUrl(url),
                 });
             }
@@ -140,7 +140,7 @@ export function CommandPalette({
             ['tunnels', 'Go to Tunnels & Services', <Radio className="size-3.5" />],
             ['inspector', 'Go to Live Inspector', <Activity className="size-3.5" />],
             ['intercept', 'Go to Breakpoints & Mocks', <PauseCircle className="size-3.5" />],
-            ['inbox', 'Go to Cloud Webhook Inbox', <Inbox className="size-3.5" />],
+            ['inbox', 'Go to Inbox', <Inbox className="size-3.5" />],
             ['stacks', 'Go to Stacks (telpora.toml)', <Layers className="size-3.5" />],
             ['resources', 'Go to Cloud Resources', <Shield className="size-3.5" />],
             ['alerts', 'Go to Alerts & Webhooks', <Bell className="size-3.5" />],
@@ -191,7 +191,7 @@ export function CommandPalette({
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent showClose={false} className="max-w-lg gap-0 overflow-hidden p-0">
+            <DialogContent showCloseButton={false} className="max-w-lg gap-0 overflow-hidden p-0">
                 <div className="flex items-center gap-2 border-b border-border px-3.5 py-2.5">
                     <Search className="size-4 text-muted-foreground" />
                     <input

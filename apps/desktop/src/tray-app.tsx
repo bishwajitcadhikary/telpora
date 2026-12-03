@@ -174,89 +174,84 @@ export function TrayApp() {
             : 0;
 
     return (
-        <div className="flex h-screen flex-col overflow-hidden rounded-xl border border-border bg-popover text-foreground backdrop-blur-2xl">
+        <div className="flex h-screen flex-col overflow-hidden rounded-2xl border border-border/60 bg-background text-foreground">
             {/* Tray Header */}
-            <div className="flex items-center justify-between border-b border-border px-3.5 py-2.5">
-                <div className="flex items-center gap-2">
-                    <span
-                        className={`size-2 rounded-full ${
-                            tunnels.some((t) => t.status === 'connected') ? 'bg-accent shadow-[0_0_8px_var(--brand-signal)]' : 'bg-muted-foreground/50'
-                        }`}
-                    />
-                    <span className="text-xs font-semibold tracking-tight">Telpora</span>
-                    <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
+            <div className="flex items-center justify-between px-4 py-3">
+                <div className="flex items-center gap-2.5">
+                    <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full border-2 border-foreground/90" />
+                    <span className="text-sm font-semibold tracking-tight">Telpora</span>
+                    <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
                         {regionBadge}
                     </span>
                 </div>
                 <div className="flex items-center gap-1">
-                    <Button variant="ghost" size="icon" onClick={() => void refresh()} title="Refresh">
+                    <Button variant="ghost" size="icon-sm" onClick={() => void refresh()} title="Refresh">
                         <RefreshCw className="size-3.5" />
                     </Button>
-                    <Button variant="accent" size="xs" onClick={() => void windowOpenWorkbench()}>
+                    <Button variant="default" size="xs" onClick={() => void windowOpenWorkbench()}>
                         <LayoutDashboard className="size-3" /> Workbench
                     </Button>
                 </div>
             </div>
 
             {/* Body */}
-            <div className="flex-1 space-y-3 overflow-y-auto p-3">
+            <div className="flex-1 space-y-3 overflow-y-auto px-3.5 pb-3">
                 {statusNote && (
-                    <div className="rounded-md border border-border bg-muted px-2.5 py-1.5 text-[11px] text-foreground">
+                    <div className="rounded-xl bg-card px-3 py-2 text-[11px] text-foreground">
                         {statusNote}
                     </div>
                 )}
 
                 {/* Active Tunnels */}
                 <section className="space-y-1.5">
-                    <div className="flex items-center justify-between">
-                        <span className="text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
+                    <div className="flex items-center justify-between px-1">
+                        <span className="text-[10.5px] font-semibold tracking-widest text-muted-foreground/70 uppercase">
                             Active Tunnels ({tunnels.length})
                         </span>
                         <button
                             type="button"
                             onClick={() => void windowOpenWorkbench()}
-                            className="flex cursor-pointer items-center gap-0.5 text-[11px] font-medium text-accent hover:underline"
+                            className="flex cursor-pointer items-center gap-0.5 text-[11px] font-medium text-success hover:opacity-80"
                         >
                             <Plus className="size-3" /> New
                         </button>
                     </div>
 
                     {tunnels.length === 0 ? (
-                        <div className="rounded-lg border border-dashed border-border bg-card/50 px-3 py-4 text-center text-xs text-muted-foreground">
-                            No tunnels running. Share a detected service below or drop a folder.
+                        <div className="rounded-2xl bg-card px-4 py-5 text-center text-xs text-muted-foreground">
+                            No active tunnels. Expose a local service below or drop a folder.
                         </div>
                     ) : (
-                        <div className="space-y-1.5">
+                        <div className="divide-y divide-border/50 overflow-hidden rounded-2xl bg-card">
                             {tunnels.map((t) => {
                                 const url = t.public_urls[0] ?? t.local_target;
                                 return (
-                                    <div key={t.id} className="rounded-lg border border-border bg-card/90 p-2.5 shadow-2xs">
+                                    <div key={t.id} className="px-3.5 py-2.5">
                                         <div className="flex items-center justify-between gap-2">
-                                            <div className="flex min-w-0 items-center gap-1.5">
+                                            <div className="flex min-w-0 items-center gap-2">
                                                 <span
-                                                    className={`size-1.5 shrink-0 rounded-full ${
+                                                    className={`size-2 shrink-0 rounded-full border-2 ${
                                                         t.status === 'connected'
-                                                            ? 'bg-accent'
+                                                            ? 'border-success-solid'
                                                             : t.status === 'error'
-                                                              ? 'bg-destructive'
-                                                              : 'bg-amber-500'
+                                                              ? 'border-destructive'
+                                                              : 'border-warning'
                                                     }`}
                                                 />
                                                 <span className="truncate text-xs font-medium">{t.name}</span>
-                                                <Badge variant="outline" className="px-1.5 py-0 font-mono text-[9px] uppercase">
+                                                <Badge variant="secondary" className="px-1.5 py-0 font-mono text-[9px] uppercase">
                                                     {t.kind}
                                                 </Badge>
                                             </div>
                                             <div className="flex shrink-0 items-center gap-0.5">
                                                 <Button
                                                     variant="ghost"
-                                                    size="icon"
-                                                    className="size-6"
+                                                    size="icon-xs"
                                                     onClick={() => void handleCopy(t.id, url)}
                                                     title="Copy public URL"
                                                 >
                                                     {copiedId === t.id ? (
-                                                        <Check className="size-3 text-accent" />
+                                                        <Check className="size-3 text-success" />
                                                     ) : (
                                                         <Copy className="size-3" />
                                                     )}
@@ -264,8 +259,7 @@ export function TrayApp() {
                                                 {t.kind !== 'tcp' && t.public_urls[0] && (
                                                     <Button
                                                         variant="ghost"
-                                                        size="icon"
-                                                        className="size-6"
+                                                        size="icon-xs"
                                                         onClick={() => setQrUrl(t.public_urls[0])}
                                                         title="QR Code"
                                                     >
@@ -274,8 +268,8 @@ export function TrayApp() {
                                                 )}
                                                 <Button
                                                     variant="ghost"
-                                                    size="icon"
-                                                    className="size-6 text-destructive hover:bg-destructive/10"
+                                                    size="icon-xs"
+                                                    className="text-destructive hover:bg-destructive/10"
                                                     onClick={() => void tunnelsStop(t.id)}
                                                     title="Stop tunnel"
                                                 >
@@ -293,32 +287,32 @@ export function TrayApp() {
 
                 {/* Detected Local Services */}
                 <section className="space-y-1.5">
-                    <span className="text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
-                        Detected Local Services
+                    <span className="px-1 text-[10.5px] font-semibold tracking-widest text-muted-foreground/70 uppercase">
+                        Local Services
                     </span>
                     {services.length === 0 ? (
                         <p className="px-1 text-[11px] text-muted-foreground">No listening dev servers detected yet.</p>
                     ) : (
-                        <div className="space-y-1">
+                        <div className="divide-y divide-border/50 overflow-hidden rounded-2xl bg-card">
                             {services.slice(0, 5).map((svc) => (
                                 <div
                                     key={svc.id}
-                                    className="flex items-center justify-between gap-2 rounded-lg border border-border bg-card/70 px-2.5 py-2"
+                                    className="flex items-center justify-between gap-2 px-3.5 py-2.5"
                                 >
                                     <div className="min-w-0">
                                         <div className="flex items-center gap-1.5">
-                                            <Zap className="size-3 shrink-0 text-amber-500" />
+                                            <Zap className="size-3 shrink-0 text-muted-foreground" />
                                             <span className="truncate text-xs font-medium">{svc.name}</span>
                                         </div>
-                                        <p className="truncate text-[10px] text-muted-foreground">{svc.detail}</p>
+                                        <p className="truncate font-mono text-[10px] text-muted-foreground">{svc.target}</p>
                                     </div>
                                     <Button
-                                        variant="outline"
+                                        variant="secondary"
                                         size="xs"
                                         disabled={busyId === svc.id}
                                         onClick={() => void handleShareService(svc)}
                                     >
-                                        {busyId === svc.id ? '…' : 'Share'}
+                                        {busyId === svc.id ? '…' : 'Expose'}
                                     </Button>
                                 </div>
                             ))}
@@ -330,41 +324,41 @@ export function TrayApp() {
                 <button
                     type="button"
                     onClick={() => void handlePickFolder()}
-                    className={`flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed px-3 py-3 text-xs transition-colors ${
+                    className={`flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl px-3.5 py-3 text-xs transition-colors ${
                         draggingFolder
-                            ? 'border-accent bg-accent/15 text-foreground'
-                            : 'border-border bg-muted/40 text-muted-foreground hover:border-accent/60 hover:text-foreground'
+                            ? 'bg-success/15 text-foreground ring-1 ring-success-solid'
+                            : 'bg-card text-muted-foreground hover:text-foreground'
                     }`}
                 >
-                    <FolderUp className="size-4 text-accent" />
-                    <span>{draggingFolder ? 'Release to publish folder live' : 'Drop a folder here or click to share static site'}</span>
+                    <FolderUp className="size-4 text-success" />
+                    <span>{draggingFolder ? 'Release to publish folder live' : 'Drop or pick a static folder'}</span>
                 </button>
             </div>
 
             {/* Footer Quota Strip */}
-            <div className="border-t border-border bg-muted/40 px-3.5 py-2">
+            <div className="border-t border-border/50 bg-card px-4 py-2.5">
                 {usageSummary ? (
-                    <div className="space-y-1">
+                    <div className="space-y-1.5">
                         <div className="flex items-center justify-between text-[11px]">
                             <span className="font-medium text-foreground">{usageSummary.plan} Plan</span>
                             <span className="font-mono text-muted-foreground tabular-nums">
                                 {usageSummary.usedMb} MB
-                                {usageSummary.limitMb > 0 ? ` / ${usageSummary.limitMb} MB` : ' (Unlimited)'}
+                                {usageSummary.limitMb > 0 ? ` / ${usageSummary.limitMb} MB` : ' · Unlimited'}
                             </span>
                         </div>
                         {usageSummary.limitMb > 0 && (
-                            <div className="h-1 w-full overflow-hidden rounded-full bg-border">
-                                <div className="h-full rounded-full bg-accent transition-all" style={{ width: `${quotaPercent}%` }} />
+                            <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                                <div className="h-full rounded-full bg-success-solid transition-all" style={{ width: `${quotaPercent}%` }} />
                             </div>
                         )}
                     </div>
                 ) : (
                     <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                        <span>Not signed in</span>
+                        <span>Local Runtime</span>
                         <button
                             type="button"
                             onClick={() => void windowOpenWorkbench()}
-                            className="cursor-pointer font-medium text-accent hover:underline"
+                            className="cursor-pointer font-medium text-success hover:underline"
                         >
                             Sign in →
                         </button>

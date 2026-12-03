@@ -4,9 +4,12 @@ import { useCallback, useEffect, useState } from 'react';
 import { Badge } from '@telpora/ui/badge';
 import { Button } from '@telpora/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@telpora/ui/card';
-import { Input, Select, Textarea } from '@telpora/ui/input';
+import { Input } from '@telpora/ui/input';
+import { NativeSelect as Select } from '@telpora/ui/native-select';
+import { PageHeader } from '@telpora/ui/page-header';
+import { Textarea } from '@telpora/ui/textarea';
 import { Switch } from '@telpora/ui/switch';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@telpora/ui/tabs';
+import { UnderlineTabs } from '@telpora/ui/underline-tabs';
 import {
     breakpointsDelete,
     breakpointsList,
@@ -25,6 +28,7 @@ interface InterceptViewProps {
 }
 
 export function InterceptView({ pausedFromEvents, onPausedChanged }: InterceptViewProps) {
+    const [tab, setTab] = useState<'breakpoints' | 'mocks'>('breakpoints');
     const [bpRules, setBpRules] = useState<BreakpointRule[]>([]);
     const [mockRules, setMockRules] = useState<MockRule[]>([]);
 
@@ -171,31 +175,34 @@ export function InterceptView({ pausedFromEvents, onPausedChanged }: InterceptVi
     }
 
     return (
-        <div className="space-y-4">
-            <div>
-                <h1 className="text-base font-semibold tracking-tight">Breakpoints &amp; Local Mocks</h1>
-                <p className="text-xs text-muted-foreground">
-                    Pause live inbound HTTP requests mid-flight to inspect or mutate payloads, or synthesize mock responses without running localhost.
-                </p>
-            </div>
+        <div>
+            <PageHeader
+                title="Intercept"
+                description="Pause live inbound HTTP requests mid-flight to inspect or mutate payloads, or serve local mock responses."
+            />
 
-            <Tabs defaultValue="breakpoints">
-                <TabsList>
-                    <TabsTrigger value="breakpoints">
-                        <PauseCircle className="size-3.5" />
-                        Live Breakpoints ({bpRules.length})
-                        {pausedFromEvents.length > 0 && (
-                            <Badge variant="warning" className="ml-1 px-1.5 py-0 text-[10px]">
-                                {pausedFromEvents.length} paused
-                            </Badge>
-                        )}
-                    </TabsTrigger>
-                    <TabsTrigger value="mocks">
-                        <Wrench className="size-3.5" /> Local Mock Rules ({mockRules.length})
-                    </TabsTrigger>
-                </TabsList>
+            <UnderlineTabs
+                className="mb-6"
+                value={tab}
+                onChange={setTab}
+                tabs={[
+                    {
+                        key: 'breakpoints',
+                        label: 'Breakpoints',
+                        icon: <PauseCircle className="size-4" />,
+                        count: pausedFromEvents.length > 0 ? pausedFromEvents.length : bpRules.length,
+                    },
+                    {
+                        key: 'mocks',
+                        label: 'Mock Rules',
+                        icon: <Wrench className="size-4" />,
+                        count: mockRules.length,
+                    },
+                ]}
+            />
 
-                <TabsContent value="breakpoints" className="mt-3 space-y-4">
+            {tab === 'breakpoints' && (
+                <div className="space-y-5">
                     {/* Paused Queue */}
                     {selectedPause && (
                         <Card className="border-amber-500/40">
@@ -280,7 +287,7 @@ export function InterceptView({ pausedFromEvents, onPausedChanged }: InterceptVi
                                         <Button variant="destructive" size="sm" onClick={() => void handleResolveAbort()}>
                                             <ShieldAlert className="size-3.5" /> Abort (502)
                                         </Button>
-                                        <Button variant="accent" size="sm" onClick={() => void handleResolveForward()}>
+                                        <Button variant="default" size="sm" onClick={() => void handleResolveForward()}>
                                             <Play className="size-3.5" /> Forward to Localhost
                                         </Button>
                                     </div>
@@ -317,7 +324,7 @@ export function InterceptView({ pausedFromEvents, onPausedChanged }: InterceptVi
                                     onChange={(e) => setBpPath(e.target.value)}
                                     className="col-span-4 font-mono"
                                 />
-                                <Button variant="accent" className="col-span-2" onClick={() => void handleAddBreakpoint()}>
+                                <Button variant="default" className="col-span-2" onClick={() => void handleAddBreakpoint()}>
                                     <Plus className="size-3.5" /> Add Rule
                                 </Button>
                             </div>
@@ -347,9 +354,11 @@ export function InterceptView({ pausedFromEvents, onPausedChanged }: InterceptVi
                             )}
                         </CardContent>
                     </Card>
-                </TabsContent>
+                </div>
+            )}
 
-                <TabsContent value="mocks" className="mt-3">
+            {tab === 'mocks' && (
+                <div>
                     <Card>
                         <CardHeader>
                             <div>
@@ -381,7 +390,7 @@ export function InterceptView({ pausedFromEvents, onPausedChanged }: InterceptVi
                                     className="flex-1 font-mono text-[11px]"
                                     placeholder='{"status":"ok"}'
                                 />
-                                <Button variant="accent" className="self-end" onClick={() => void handleAddMock()}>
+                                <Button variant="default" className="self-end" onClick={() => void handleAddMock()}>
                                     <Plus className="size-3.5" /> Add Mock
                                 </Button>
                             </div>
@@ -417,8 +426,8 @@ export function InterceptView({ pausedFromEvents, onPausedChanged }: InterceptVi
                             )}
                         </CardContent>
                     </Card>
-                </TabsContent>
-            </Tabs>
+                </div>
+            )}
         </div>
     );
 }

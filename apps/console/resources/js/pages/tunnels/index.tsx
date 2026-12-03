@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { Badge } from '@telpora/ui/badge';
 import { Button } from '@telpora/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@telpora/ui/card';
-import { toastManager } from '@/components/ui/toast';
+import { toast as toastManager } from '@telpora/ui/toast';
 import { formatBytes } from '@telpora/shared/format';
 import { AppLayout } from '@/layouts/app-layout';
 import type { TunnelSession, Workspace } from '@/types/models';

@@ -1,6 +1,4 @@
-@import 'tailwindcss';
-
-@custom-variant dark (&:where(.dark, .dark *));
+@import '../../../../packages/ui/src/styles/theme.css';
 
 @source '../js';
 @source '../../../../packages/ui/src';
@@ -9,66 +7,3 @@
 @source not '../../src';
 @source not '../../storage';
 @source not '../../target';
-
-@theme {
-    --font-sans: 'Manrope', ui-sans-serif, system-ui, -apple-system, sans-serif;
-    --font-mono: 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-
-    --color-background: var(--surface-canvas);
-    --color-foreground: var(--ink-primary);
-    --color-card: var(--surface-card);
-    --color-card-foreground: var(--ink-primary);
-    --color-popover: var(--surface-card);
-    --color-popover-foreground: var(--ink-primary);
-    --color-muted: var(--surface-muted);
-    --color-muted-foreground: var(--ink-muted);
-    --color-border: var(--line-subtle);
-    --color-input: var(--line-strong);
-    --color-ring: var(--brand-signal);
-    --color-primary: var(--ink-primary);
-    --color-primary-foreground: var(--surface-card);
-    --color-secondary: var(--surface-muted);
-    --color-secondary-foreground: var(--ink-primary);
-    --color-accent: var(--brand-signal);
-    --color-accent-foreground: #052e16;
-    --color-destructive: #dc2626;
-    --color-destructive-foreground: #ffffff;
-    --color-success: #16a34a;
-    --color-warning: #d97706;
-
-    --radius-sm: 0.375rem;
-    --radius-md: 0.5rem;
-    --radius-lg: 0.75rem;
-}
-
-:root {
-    --surface-canvas: #f8f9fa;
-    --surface-card: #ffffff;
-    --surface-muted: #f1f3f5;
-    --ink-primary: #111318;
-    --ink-muted: #5a6170;
-    --line-subtle: #e4e7ec;
-    --line-strong: #cfd5df;
-    --brand-signal: #10b981;
-}
-
-.dark {
-    --surface-canvas: #0b0d10;
-    --surface-card: #12151b;
-    --surface-muted: #1a1f28;
-    --ink-primary: #f2f4f8;
-    --ink-muted: #8f98a8;
-    --line-subtle: #232934;
-    --line-strong: #323b4a;
-    --brand-signal: #34d399;
-}
-
-@layer base {
-    * {
-        border-color: var(--color-border);
-    }
-
-    body {
-        font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
-    }
-}

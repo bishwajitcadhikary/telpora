@@ -21,7 +21,10 @@ import {
     DropdownMenuLabel,
     DropdownMenuTrigger,
 } from '@telpora/ui/dropdown-menu';
-import { Input, Select, Textarea } from '@telpora/ui/input';
+import { Input } from '@telpora/ui/input';
+import { NativeSelect as Select } from '@telpora/ui/native-select';
+import { PageHeader } from '@telpora/ui/page-header';
+import { Textarea } from '@telpora/ui/textarea';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@telpora/ui/tabs';
 import {
     copyToClipboard,
@@ -206,16 +209,27 @@ export function InspectorView({ entries, onEntriesChanged }: InspectorViewProps)
     }
 
     return (
-        <div className="flex h-[calc(100vh-88px)] flex-col gap-3">
+        <div className="flex h-[calc(100dvh-100px)] flex-col gap-4">
+            <PageHeader
+                className="mb-0"
+                title="Inspector"
+                description="Real-time HTTP, WebSocket, and SSE traffic stream with webhook decoding, replay, diff, and export."
+                actions={
+                    <Button variant="outline" size="sm" onClick={() => void handleClear()} disabled={entries.length === 0}>
+                        <Trash2 className="size-3.5" /> Clear ({entries.length})
+                    </Button>
+                }
+            />
+
             {/* Filter Toolbar */}
             <div className="flex flex-wrap items-center gap-2">
-                <div className="relative min-w-52 flex-1">
-                    <Search className="pointer-events-none absolute top-2 left-2.5 size-3.5 text-muted-foreground" />
+                <div className="relative min-w-56 flex-1">
+                    <Search className="pointer-events-none absolute top-2.5 left-3 size-4 text-muted-foreground" />
                     <Input
                         value={q}
                         onChange={(e) => setQ(e.target.value)}
                         placeholder="Search path, webhook event, provider, body…"
-                        className="pl-8"
+                        className="pl-9"
                     />
                 </div>
                 <Select value={methodFilter} onChange={(e) => setMethodFilter(e.target.value)}>
@@ -239,29 +253,32 @@ export function InspectorView({ entries, onEntriesChanged }: InspectorViewProps)
                     <option value="ws">WebSocket</option>
                     <option value="sse">SSE</option>
                 </Select>
-                <Button variant="outline" size="sm" onClick={() => void handleClear()} disabled={entries.length === 0}>
-                    <Trash2 className="size-3.5" /> Clear ({entries.length})
-                </Button>
             </div>
 
             {exportNotice && (
-                <div className="flex items-center gap-1.5 rounded-md border border-accent/30 bg-accent/10 px-3 py-1.5 text-xs text-foreground">
-                    <Check className="size-3.5 text-accent" /> {exportNotice}
+                <div className="flex items-center gap-2 rounded-2xl bg-success/10 px-4 py-2.5 text-xs font-medium text-success">
+                    <Check className="size-3.5" /> {exportNotice}
                 </div>
             )}
 
             {/* Split Master-Detail Pane */}
-            <div className="grid min-h-0 flex-1 grid-cols-12 gap-3">
+            <div className="grid min-h-0 flex-1 grid-cols-12 gap-4">
                 {/* Left Virtualized Request Stream */}
-                <div className="col-span-5 flex min-h-0 flex-col overflow-hidden rounded-lg border border-border bg-card">
-                    <div className="flex items-center justify-between border-b border-border px-3 py-2 text-[11px] font-medium text-muted-foreground">
+                <div className="col-span-5 flex min-h-0 flex-col overflow-hidden rounded-2xl bg-card">
+                    <div className="flex items-center justify-between border-b border-border/50 px-4 py-3 text-xs font-medium text-muted-foreground">
                         <span>Traffic Stream ({filtered.length})</span>
-                        <span className="font-mono">60fps virtualized</span>
+                        <span className="font-mono text-[11px] opacity-70">Live</span>
                     </div>
                     <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto">
                         {filtered.length === 0 ? (
-                            <div className="px-4 py-12 text-center text-xs text-muted-foreground">
-                                Waiting for requests through active tunnels…
+                            <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
+                                <div className="mb-3 flex size-10 items-center justify-center rounded-2xl bg-muted">
+                                    <Search className="size-4 text-muted-foreground" />
+                                </div>
+                                <p className="text-sm font-medium text-foreground">No requests yet</p>
+                                <p className="mt-1 text-xs text-muted-foreground">
+                                    Traffic flowing through your active tunnels appears here automatically.
+                                </p>
                             </div>
                         ) : (
                             <div style={{ height: `${virtualizer.getTotalSize()}px`, position: 'relative' }}>
@@ -280,8 +297,8 @@ export function InspectorView({ entries, onEntriesChanged }: InspectorViewProps)
                                                 width: '100%',
                                                 transform: `translateY(${row.start}px)`,
                                             }}
-                                            className={`flex h-14 w-full cursor-pointer flex-col justify-center gap-0.5 border-b border-border px-3 text-left transition-colors ${
-                                                active ? 'bg-accent/12' : 'hover:bg-muted/50'
+                                            className={`flex h-14 w-full cursor-pointer flex-col justify-center gap-0.5 border-b border-border/40 px-4 text-left transition-colors ${
+                                                active ? 'bg-foreground/[0.07]' : 'hover:bg-foreground/[0.03]'
                                             }`}
                                         >
                                             <div className="flex items-center justify-between gap-2">
@@ -317,7 +334,7 @@ export function InspectorView({ entries, onEntriesChanged }: InspectorViewProps)
                                                     ) : (
                                                         <span className="truncate font-mono">{entry.tunnel_key}</span>
                                                     )}
-                                                    {entry.parent_entry_id && <span className="text-accent">replayed</span>}
+                                                    {entry.parent_entry_id && <span className="text-brand-accent">replayed</span>}
                                                 </div>
                                                 <span className="shrink-0 font-mono tabular-nums">
                                                     {new Date(entry.started_at_ms).toLocaleTimeString()}
@@ -332,10 +349,13 @@ export function InspectorView({ entries, onEntriesChanged }: InspectorViewProps)
                 </div>
 
                 {/* Right Detail Inspector */}
-                <div className="col-span-7 flex min-h-0 flex-col overflow-hidden rounded-lg border border-border bg-card">
+                <div className="col-span-7 flex min-h-0 flex-col overflow-hidden rounded-2xl bg-card">
                     {!selected ? (
-                        <div className="flex flex-1 items-center justify-center text-xs text-muted-foreground">
-                            Select a captured request to inspect headers, decoded webhooks, WS/SSE frames, replay, diff, or export.
+                        <div className="flex flex-1 flex-col items-center justify-center px-8 text-center">
+                            <p className="text-sm font-medium text-foreground">Select a request</p>
+                            <p className="mt-1 max-w-sm text-xs text-muted-foreground">
+                                Inspect headers, decoded webhooks, WebSocket and SSE frames, replay with edits, diff, or export.
+                            </p>
                         </div>
                     ) : (
                         <>
@@ -357,7 +377,7 @@ export function InspectorView({ entries, onEntriesChanged }: InspectorViewProps)
                                 </div>
                                 <div className="flex shrink-0 items-center gap-1.5">
                                     <Button
-                                        variant="accent"
+                                        variant="default"
                                         size="xs"
                                         disabled={replaying}
                                         onClick={() => void handleReplay(selected.id)}
@@ -567,7 +587,7 @@ export function InspectorView({ entries, onEntriesChanged }: InspectorViewProps)
                     </div>
                     <DialogFooter>
                         <Button variant="outline" onClick={() => setEditOpen(false)}>Cancel</Button>
-                        <Button variant="accent" disabled={replaying} onClick={() => void submitEditReplay()}>
+                        <Button variant="default" disabled={replaying} onClick={() => void submitEditReplay()}>
                             <RotateCcw className="size-3.5" /> {replaying ? 'Sending…' : 'Send Modified Replay'}
                         </Button>
                     </DialogFooter>

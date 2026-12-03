@@ -3,7 +3,8 @@ import { useState } from 'react';
 
 import { Button } from '@telpora/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@telpora/ui/dialog';
-import { Input, Select } from '@telpora/ui/input';
+import { Input } from '@telpora/ui/input';
+import { NativeSelect as Select } from '@telpora/ui/native-select';
 import { Switch } from '@telpora/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@telpora/ui/tabs';
 import { pickFolderDialog, tunnelsStartHttp, tunnelsStartStaticFolder, tunnelsStartTcp } from '@/lib/tauri';
@@ -315,7 +316,7 @@ export function QuickShareDialog({
                                 className="flex w-full cursor-pointer items-center justify-between px-3 py-2 text-xs font-medium text-foreground"
                             >
                                 <span className="flex items-center gap-1.5">
-                                    <Shield className="size-3.5 text-accent" />
+                                    <Shield className="size-3.5 text-brand-accent" />
                                     Edge Security Policies, Headers &amp; Path Routing
                                 </span>
                                 {showPolicies ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
@@ -425,7 +426,7 @@ export function QuickShareDialog({
                                                                 onClick={() => togglePreset(preset)}
                                                                 className={`cursor-pointer rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors ${
                                                                     active
-                                                                        ? 'border-accent bg-accent/15 text-foreground'
+                                                                        ? 'border-brand-accent bg-brand-accent/15 text-foreground'
                                                                         : 'border-border bg-card text-muted-foreground hover:text-foreground'
                                                                 }`}
                                                             >
@@ -516,7 +517,7 @@ export function QuickShareDialog({
                     <Button variant="outline" onClick={() => onOpenChange(false)}>
                         Cancel
                     </Button>
-                    <Button variant="accent" disabled={submitting} onClick={handleSubmit}>
+                    <Button variant="default" disabled={submitting} onClick={handleSubmit}>
                         {submitting ? 'Starting Tunnel…' : 'Start Tunnel'}
                     </Button>
                 </DialogFooter>

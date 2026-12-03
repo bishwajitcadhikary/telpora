@@ -18,7 +18,10 @@
     "paths": {
       "@/*": ["./src/*"],
       "@telpora/ui": ["../../packages/ui/src/index.ts"],
-      "@telpora/ui/*": ["../../packages/ui/src/*"],
+      "@telpora/ui/cn": ["../../packages/ui/src/cn.ts"],
+      "@telpora/ui/hooks/*": ["../../packages/ui/src/hooks/*"],
+      "@telpora/ui/lib/*": ["../../packages/ui/src/lib/*"],
+      "@telpora/ui/*": ["../../packages/ui/src/components/ui/*"],
       "@telpora/shared": ["../../packages/shared/src/index.ts"],
       "@telpora/shared/*": ["../../packages/shared/src/*"],
       "react": ["./node_modules/@types/react/index.d.ts"],
@@ -33,7 +36,6 @@
   },
   "include": [
     "src",
-    "../../packages/ui/src",
     "../../packages/shared/src",
     "vite.config.ts"
   ]

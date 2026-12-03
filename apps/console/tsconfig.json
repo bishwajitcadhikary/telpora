@@ -14,7 +14,10 @@
         "paths": {
             "@/*": ["./resources/js/*"],
             "@telpora/ui": ["../../packages/ui/src/index.ts"],
-            "@telpora/ui/*": ["../../packages/ui/src/*"],
+            "@telpora/ui/cn": ["../../packages/ui/src/cn.ts"],
+            "@telpora/ui/hooks/*": ["../../packages/ui/src/hooks/*"],
+            "@telpora/ui/lib/*": ["../../packages/ui/src/lib/*"],
+            "@telpora/ui/*": ["../../packages/ui/src/components/ui/*"],
             "@telpora/shared": ["../../packages/shared/src/index.ts"],
             "@telpora/shared/*": ["../../packages/shared/src/*"],
             "react": ["./node_modules/@types/react/index.d.ts"],
@@ -27,12 +30,5 @@
             "class-variance-authority": ["./node_modules/class-variance-authority/dist/index.d.ts"]
         }
     },
-    "include": [
-        "resources/js/**/*.ts",
-        "resources/js/**/*.tsx",
-        "../../packages/ui/src/**/*.ts",
-        "../../packages/ui/src/**/*.tsx",
-        "../../packages/shared/src/**/*.ts",
-        "vite.config.ts"
-    ]
+    "include": ["resources/js/**/*.ts", "resources/js/**/*.tsx", "../../packages/shared/src/**/*.ts", "vite.config.ts"]
 }

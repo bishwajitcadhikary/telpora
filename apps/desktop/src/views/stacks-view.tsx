@@ -4,7 +4,10 @@ import { useEffect, useState } from 'react';
 import { Badge } from '@telpora/ui/badge';
 import { Button } from '@telpora/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@telpora/ui/card';
-import { Input, Select, Textarea } from '@telpora/ui/input';
+import { Input } from '@telpora/ui/input';
+import { NativeSelect as Select } from '@telpora/ui/native-select';
+import { PageHeader } from '@telpora/ui/page-header';
+import { Textarea } from '@telpora/ui/textarea';
 import { Switch } from '@telpora/ui/switch';
 import {
     pickTomlFileDialog,
@@ -174,32 +177,31 @@ export function StacksView({ recentPaths, activeTunnels, onStackStarted }: Stack
     }
 
     return (
-        <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                    <h1 className="text-base font-semibold tracking-tight">Stacks (telpora.toml)</h1>
-                    <p className="text-xs text-muted-foreground">
-                        Visual multi-tunnel stack builder with two-way `telpora.toml` sync and full edge policy support.
-                    </p>
-                </div>
-                <div className="flex items-center gap-2">
-                    <Button variant="outline" size="sm" onClick={() => void handleOpen()}>
-                        <FolderOpen className="size-3.5" /> Open File
-                    </Button>
-                    <Button variant="outline" size="sm" onClick={() => void handleSave()}>
-                        <Save className="size-3.5" /> Save TOML
-                    </Button>
-                    {activeStack ? (
-                        <Button variant="destructive" size="sm" onClick={() => void handleStopStack()}>
-                            <Square className="size-3.5" /> Stop Stack
+        <div className="space-y-5">
+            <PageHeader
+                className="mb-0"
+                title="Stacks"
+                description="Visual multi-tunnel stack builder with two-way telpora.toml sync and edge security policies."
+                actions={
+                    <>
+                        <Button variant="outline" size="sm" onClick={() => void handleOpen()}>
+                            <FolderOpen className="size-3.5" /> Open File
                         </Button>
-                    ) : (
-                        <Button variant="accent" size="sm" onClick={() => void handleStartStack()}>
-                            <Play className="size-3.5" /> Start Stack
+                        <Button variant="outline" size="sm" onClick={() => void handleSave()}>
+                            <Save className="size-3.5" /> Save TOML
                         </Button>
-                    )}
-                </div>
-            </div>
+                        {activeStack ? (
+                            <Button variant="destructive" size="sm" onClick={() => void handleStopStack()}>
+                                <Square className="size-3.5" /> Stop Stack
+                            </Button>
+                        ) : (
+                            <Button onClick={() => void handleStartStack()}>
+                                <Play className="size-4" /> Start Stack
+                            </Button>
+                        )}
+                    </>
+                }
+            />
 
             {recentPaths.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
@@ -217,7 +219,7 @@ export function StacksView({ recentPaths, activeTunnels, onStackStarted }: Stack
                 </div>
             )}
 
-            {status && <div className="rounded-md border border-accent/30 bg-accent/10 px-3 py-1.5 text-xs">{status}</div>}
+            {status && <div className="rounded-md border border-brand-accent/30 bg-brand-accent/10 px-3 py-1.5 text-xs">{status}</div>}
             {error && <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-1.5 text-xs text-destructive">{error}</div>}
 
             <div className="grid grid-cols-12 gap-4">
@@ -255,7 +257,7 @@ export function StacksView({ recentPaths, activeTunnels, onStackStarted }: Stack
                         <Card key={key}>
                             <CardHeader>
                                 <div className="flex items-center gap-2">
-                                    <Layers className="size-3.5 text-accent" />
+                                    <Layers className="size-3.5 text-brand-accent" />
                                     <CardTitle className="font-mono">[tunnels.{key}]</CardTitle>
                                 </div>
                                 <Button variant="ghost" size="icon" onClick={() => removeTunnel(key)}>

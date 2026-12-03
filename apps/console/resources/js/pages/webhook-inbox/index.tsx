@@ -68,7 +68,7 @@ export default function WebhookInboxIndex({ limits, subdomains, deliveries, filt
 
     return (
         <AppLayout
-            title="Cloud Webhook Inbox"
+            title="Inbox"
             description="Buffer incoming webhooks sent to your reserved subdomains while offline and replay them automatically on reconnect."
             actions={
                 enabledSubdomains.length > 0 ? (
@@ -88,7 +88,7 @@ export default function WebhookInboxIndex({ limits, subdomains, deliveries, filt
                 ) : null
             }
         >
-            <Head title="Webhook Inbox" />
+            <Head title="Inbox" />
 
             <div className="space-y-6">
                 {!limits.allow_webhook_inbox ? (

@@ -4,6 +4,7 @@ WORKDIR /app/apps/console
 COPY apps/console/package.json apps/console/package-lock.json* ./
 RUN npm ci
 COPY packages /app/packages
+RUN cd /app/packages/ui && npm ci
 COPY apps/console/resources ./resources
 COPY apps/console/vite.config.ts apps/console/tsconfig.json apps/console/postcss.config.js* ./
 RUN npm run build

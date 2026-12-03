@@ -15,7 +15,7 @@ import {
     DialogTitle,
     DialogTrigger,
 } from '@telpora/ui/dialog';
-import { useToast } from '@/components/ui/toast';
+import { useToastManager as useToast } from '@telpora/ui/toast';
 import type { SharedPageProps } from '@/types/models';
 
 interface WelcomeProps {

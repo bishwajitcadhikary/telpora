@@ -1,34 +1,54 @@
-import { getCurrentWebview } from '@tauri-apps/api/webview';
+import { listen } from '@tauri-apps/api/event';
+import { AppShell, type AppShellNavSection } from '@telpora/ui/app-shell';
+import { Badge } from '@telpora/ui/badge';
+import { Button } from '@telpora/ui/button';
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuGroup,
+    DropdownMenuItem,
+    DropdownMenuLabel,
+    DropdownMenuSeparator,
+    DropdownMenuTrigger,
+} from '@telpora/ui/dropdown-menu';
 import {
     Activity,
     Bell,
+    Check,
+    ChevronsUpDown,
     Command,
+    ExternalLink,
     Globe,
     Inbox,
     Layers,
+    LogIn,
+    LogOut,
+    Moon,
     PauseCircle,
     Plus,
     Radio,
     Settings,
     Shield,
+    Sun,
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 
 import { CommandPalette } from '@/components/command-palette';
 import { QrModal } from '@/components/qr-modal';
 import { QuickShareDialog } from '@/components/quick-share-dialog';
-import { Badge } from '@telpora/ui/badge';
-import { Button } from '@telpora/ui/button';
 import {
+    authLogout,
+    authWhoami,
     breakpointsPaused,
     copyToClipboard,
     inspectorList,
     inspectorReplay,
     isTauriRuntime,
+    openExternalUrl,
     pickFolderDialog,
     servicesDiscover,
     settingsGet,
-    subscribeEvent,
+    settingsSave,
     tunnelsList,
     tunnelsStartHttp,
     tunnelsStartStaticFolder,
@@ -36,7 +56,7 @@ import {
     tunnelsStop,
     tunnelsStopAll,
 } from '@/lib/tauri';
-import { applyTheme, watchSystemTheme, type ThemeMode } from '@/lib/theme';
+import { applyTheme, type ThemeMode, watchSystemTheme } from '@/lib/theme';
 import type {
     DesktopSettingsResponse,
     DiscoveredService,
@@ -58,15 +78,15 @@ import { TunnelsView } from '@/views/tunnels-view';
 const DEFAULT_SETTINGS: DesktopSettingsResponse = {
     control_url: 'https://telpora.io',
     default_region: 'auto',
-    default_domain: '',
+    default_domain: 'telpora.test',
     inspector_port: 4040,
     max_logged_requests: 500,
     has_auth_token: false,
     auth_token_masked: '',
     desktop: {
-        auto_install_cli: true,
         launch_at_login: false,
         close_to_tray: true,
+        auto_install_cli: true,
         notify_on_5xx: true,
         notify_on_disconnect: true,
         notify_on_inbox_replay: true,
@@ -76,9 +96,41 @@ const DEFAULT_SETTINGS: DesktopSettingsResponse = {
     app_version: '0.1.0',
 };
 
+interface AccountProfile {
+    userName: string;
+    userEmail: string;
+    workspaceName: string;
+    planName: string;
+}
+
 export function WorkbenchApp() {
-    const [activeView, setActiveView] = useState<WorkbenchViewId>('tunnels');
+    const [history, setHistory] = useState<WorkbenchViewId[]>(['tunnels']);
+    const [historyIdx, setHistoryIdx] = useState(0);
+    const activeView = history[historyIdx] ?? 'tunnels';
+
+    const navigateTo = useCallback(
+        (view: WorkbenchViewId) => {
+            setHistory((prev) => {
+                const cur = prev[historyIdx];
+                if (cur === view) return prev;
+                const next = [...prev.slice(0, historyIdx + 1), view];
+                setHistoryIdx(next.length - 1);
+                return next;
+            });
+        },
+        [historyIdx],
+    );
+
+    const goBack = useCallback(() => {
+        setHistoryIdx((idx) => Math.max(0, idx - 1));
+    }, []);
+
+    const goForward = useCallback(() => {
+        setHistoryIdx((idx) => Math.min(history.length - 1, idx + 1));
+    }, [history.length]);
+
     const [settings, setSettings] = useState<DesktopSettingsResponse>(DEFAULT_SETTINGS);
+    const [profile, setProfile] = useState<AccountProfile | null>(null);
     const [tunnels, setTunnels] = useState<ManagedTunnelSnapshot[]>([]);
     const [services, setServices] = useState<DiscoveredService[]>([]);
     const [entries, setEntries] = useState<TrafficEntry[]>([]);
@@ -94,6 +146,7 @@ export function WorkbenchApp() {
     const [qrUrl, setQrUrl] = useState<string | null>(null);
     const [draggingFolder, setDraggingFolder] = useState(false);
     const [toast, setToast] = useState<string | null>(null);
+    const [isDark, setIsDark] = useState(true);
 
     const flash = useCallback((msg: string) => {
         setToast(msg);
@@ -111,6 +164,27 @@ export function WorkbenchApp() {
         setServices(discovered);
     }, []);
 
+    const refreshProfile = useCallback(async (hasToken: boolean) => {
+        if (!hasToken) {
+            setProfile(null);
+            return;
+        }
+        try {
+            const w = await authWhoami();
+            const user = w?.user as { name?: string; email?: string } | undefined;
+            const ws = w?.workspace as { name?: string } | undefined;
+            const plan = w?.plan as { name?: string } | undefined;
+            setProfile({
+                userName: user?.name ?? 'Telpora User',
+                userEmail: user?.email ?? '',
+                workspaceName: ws?.name ?? 'Personal Workspace',
+                planName: plan?.name ?? 'Free',
+            });
+        } catch {
+            setProfile(null);
+        }
+    }, []);
+
     const refreshAll = useCallback(async () => {
         const [cfg, t, s, e, p] = await Promise.all([
             settingsGet(),
@@ -119,25 +193,66 @@ export function WorkbenchApp() {
             inspectorList(),
             breakpointsPaused(),
         ]);
-        setSettings(cfg);
-        applyTheme(cfg.desktop.theme);
+        if (cfg?.desktop) {
+            setSettings(cfg);
+            applyTheme(cfg.desktop.theme);
+            void refreshProfile(cfg.has_auth_token);
+        }
         setTunnels(t);
         setServices(s);
         setEntries(e);
         setPaused(p);
-    }, []);
+    }, [refreshProfile]);
 
     useEffect(() => {
         void refreshAll();
     }, [refreshAll]);
 
     useEffect(() => {
-        const themeMode: ThemeMode = settings.desktop.theme;
-        applyTheme(themeMode);
-        return watchSystemTheme(() => themeMode);
-    }, [settings.desktop.theme]);
+        void refreshProfile(settings.has_auth_token);
+    }, [settings.has_auth_token, refreshProfile]);
 
-    // Global keyboard shortcut Cmd+K / Cmd+Shift+T inside window + Tauri event bridges
+    useEffect(() => {
+        const themeMode: ThemeMode = settings?.desktop?.theme ?? 'system';
+        applyTheme(themeMode);
+        setIsDark(document.documentElement.classList.contains('dark'));
+        return watchSystemTheme(() => {
+            applyTheme(themeMode);
+            setIsDark(document.documentElement.classList.contains('dark'));
+            return themeMode;
+        });
+    }, [settings?.desktop?.theme]);
+
+    const handleToggleTheme = useCallback(async () => {
+        const nextTheme: ThemeMode = document.documentElement.classList.contains('dark') ? 'light' : 'dark';
+        const nextDesktop = { ...settings.desktop, theme: nextTheme };
+        applyTheme(nextTheme);
+        setIsDark(nextTheme === 'dark');
+        setSettings((prev) => ({ ...prev, desktop: nextDesktop }));
+        try {
+            const saved = await settingsSave({ desktop: nextDesktop });
+            if (saved?.desktop) setSettings(saved);
+        } catch {
+            // Keep optimistic local toggle in preview mode
+        }
+    }, [settings.desktop]);
+
+    const handleAccountSignOut = useCallback(async () => {
+        try {
+            await authLogout();
+            const next = await settingsSave({});
+            if (next?.desktop) {
+                setSettings(next);
+            } else {
+                setSettings((prev) => ({ ...prev, has_auth_token: false, auth_token_masked: '' }));
+            }
+            setProfile(null);
+            flash('Signed out.');
+        } catch (err) {
+            flash(String(err));
+        }
+    }, [flash]);
+
     useEffect(() => {
         const onKeyDown = (e: KeyboardEvent) => {
             if ((e.metaKey || e.ctrlKey) && (e.key.toLowerCase() === 'k' || (e.shiftKey && e.key.toLowerCase() === 't'))) {
@@ -146,54 +261,54 @@ export function WorkbenchApp() {
             }
         };
         window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, []);
 
+    useEffect(() => {
+        if (!isTauriRuntime()) return;
+        let cancelled = false;
         const unlisteners: (() => void)[] = [];
-        void subscribeEvent<ManagedTunnelSnapshot[]>('tunnels://updated', (updated) => {
-            setTunnels(updated);
-        }).then((u) => unlisteners.push(u));
 
-        void subscribeEvent('inspector://event', () => {
-            void refreshInspector();
-        }).then((u) => unlisteners.push(u));
-
-        void subscribeEvent<PausedRequest>('inspector://breakpoint-hit', (hit) => {
-            setPaused((prev) => [...prev.filter((x) => x.id !== hit.id), hit]);
-            flash(`Breakpoint paused: ${hit.method} ${hit.path}`);
-        }).then((u) => unlisteners.push(u));
-
-        void subscribeEvent('app://open-command-palette', () => {
-            setPaletteOpen(true);
-        }).then((u) => unlisteners.push(u));
-
-        if (isTauriRuntime()) {
-            void getCurrentWebview()
-                .onDragDropEvent((event) => {
-                    if (event.payload.type === 'enter' || event.payload.type === 'over') {
-                        setDraggingFolder(true);
-                    } else if (event.payload.type === 'leave') {
-                        setDraggingFolder(false);
-                    } else if (event.payload.type === 'drop') {
-                        setDraggingFolder(false);
-                        const path = event.payload.paths[0];
-                        if (path) {
-                            void handleShareFolder(path);
-                        }
-                    }
-                })
-                .then((u) => unlisteners.push(u));
+        async function setupListeners() {
+            const l1 = await listen<ManagedTunnelSnapshot[]>('telpora:tunnels', (ev) => {
+                if (!cancelled) setTunnels(ev.payload);
+            });
+            const l2 = await listen<unknown>('telpora:inspector', () => {
+                if (!cancelled) void refreshInspector();
+            });
+            const l3 = await listen<unknown>('telpora:breakpoint', () => {
+                if (!cancelled) void refreshInspector();
+            });
+            const l4 = await listen<string>('telpora:navigate', (ev) => {
+                if (!cancelled) navigateTo(ev.payload as WorkbenchViewId);
+            });
+            const l5 = await listen('telpora:open-palette', () => {
+                if (!cancelled) setPaletteOpen(true);
+            });
+            const l6 = await listen<{ paths?: string[] }>('tauri://drag-drop', (ev) => {
+                setDraggingFolder(false);
+                const firstPath = ev.payload?.paths?.[0];
+                if (firstPath && !cancelled) {
+                    void handleShareFolder(firstPath);
+                }
+            });
+            const l7 = await listen('tauri://drag-enter', () => setDraggingFolder(true));
+            const l8 = await listen('tauri://drag-leave', () => setDraggingFolder(false));
+            unlisteners.push(l1, l2, l3, l4, l5, l6, l7, l8);
         }
 
+        void setupListeners();
         return () => {
-            window.removeEventListener('keydown', onKeyDown);
-            for (const u of unlisteners) u();
+            cancelled = true;
+            for (const unlisten of unlisteners) unlisten();
         };
-    }, [flash, refreshInspector]);
+    }, [flash, navigateTo, refreshInspector]);
 
     async function handleShareFolder(folderPath: string) {
         try {
             const started = await tunnelsStartStaticFolder({ folder_path: folderPath, spa: true });
             setTunnels((prev) => [...prev.filter((t) => t.id !== started.id), started]);
-            setActiveView('tunnels');
+            navigateTo('tunnels');
             flash(`Sharing folder ${started.name}`);
         } catch (err) {
             flash(`Folder share error: ${String(err)}`);
@@ -212,7 +327,7 @@ export function WorkbenchApp() {
                           replay_inbox: true,
                       });
             setTunnels((prev) => [...prev.filter((t) => t.id !== started.id), started]);
-            setActiveView('tunnels');
+            navigateTo('tunnels');
             flash(`Started tunnel for ${svc.name}`);
         } catch (err) {
             flash(String(err));
@@ -230,212 +345,252 @@ export function WorkbenchApp() {
         flash('Stopped all active tunnels.');
     }
 
-    const navGroups: {
-        title: string;
-        items: { id: WorkbenchViewId; label: string; icon: React.ReactNode; badge?: number }[];
-    }[] = [
+    const displayName = profile?.workspaceName ?? (settings.has_auth_token ? 'Telpora Workspace' : 'Local Runtime');
+    const displaySub =
+        profile?.userEmail || (settings.has_auth_token ? `${settings.default_region} · Connected` : 'Sign in to sync cloud');
+    const initials = (profile?.userName ?? displayName)
+        .split(' ')
+        .map((w) => w[0])
+        .join('')
+        .slice(0, 2)
+        .toUpperCase();
+
+    const sections: AppShellNavSection[] = [
         {
-            title: 'Local Runtime',
             items: [
-                { id: 'tunnels', label: 'Tunnels', icon: <Radio className="size-3.5" />, badge: tunnels.length },
-                { id: 'inspector', label: 'Live Inspector', icon: <Activity className="size-3.5" />, badge: entries.length },
-                { id: 'intercept', label: 'Breakpoints & Mocks', icon: <PauseCircle className="size-3.5" />, badge: paused.length },
-                { id: 'stacks', label: 'Stacks (TOML)', icon: <Layers className="size-3.5" /> },
+                { id: 'tunnels', label: 'Tunnels', icon: <Radio />, badge: tunnels.length, active: activeView === 'tunnels', onSelect: () => navigateTo('tunnels') },
+                { id: 'inspector', label: 'Inspector', icon: <Activity />, badge: entries.length, active: activeView === 'inspector', onSelect: () => navigateTo('inspector') },
+                { id: 'intercept', label: 'Intercept', icon: <PauseCircle />, badge: paused.length, active: activeView === 'intercept', onSelect: () => navigateTo('intercept') },
+                { id: 'stacks', label: 'Stacks', icon: <Layers />, active: activeView === 'stacks', onSelect: () => navigateTo('stacks') },
             ],
         },
         {
-            title: 'Cloud Platform',
+            title: 'Infrastructure',
             items: [
-                { id: 'inbox', label: 'Webhook Inbox', icon: <Inbox className="size-3.5" /> },
-                { id: 'resources', label: 'Cloud Resources', icon: <Shield className="size-3.5" /> },
-                { id: 'alerts', label: 'Alerts', icon: <Bell className="size-3.5" /> },
-                { id: 'regions', label: 'Regions & RTT', icon: <Globe className="size-3.5" /> },
+                { id: 'inbox', label: 'Inbox', icon: <Inbox />, active: activeView === 'inbox', onSelect: () => navigateTo('inbox') },
+                { id: 'resources', label: 'Resources', icon: <Shield />, active: activeView === 'resources', onSelect: () => navigateTo('resources') },
+                { id: 'alerts', label: 'Alerts', icon: <Bell />, active: activeView === 'alerts', onSelect: () => navigateTo('alerts') },
+                { id: 'regions', label: 'Regions', icon: <Globe />, active: activeView === 'regions', onSelect: () => navigateTo('regions') },
             ],
         },
         {
-            title: 'System',
-            items: [{ id: 'settings', label: 'Settings & Decoders', icon: <Settings className="size-3.5" /> }],
+            title: 'Settings',
+            items: [
+                { id: 'settings', label: 'Settings', icon: <Settings />, active: activeView === 'settings', onSelect: () => navigateTo('settings') },
+            ],
         },
     ];
 
     return (
-        <div className="flex h-screen w-screen overflow-hidden bg-background/90 text-foreground">
-            {/* Native Translucent Sidebar (macOS Vibrancy / Windows Mica) */}
-            <aside className="flex w-56 shrink-0 flex-col border-r border-border bg-sidebar backdrop-blur-2xl">
-                {/* macOS Traffic Lights Drag Header */}
-                <div
-                    data-tauri-drag-region
-                    className="flex h-11 shrink-0 items-center justify-end gap-2 border-b border-border/60 pr-3 pl-20"
-                >
-                    <span className="size-2 rounded-full bg-accent shadow-[0_0_8px_var(--brand-signal)]" />
-                    <span className="text-xs font-semibold tracking-tight">Telpora</span>
-                </div>
-
-                {/* Quick Share & Command Palette Triggers */}
-                <div className="space-y-1.5 p-2.5">
+        <>
+            <AppShell
+                desktopTitlebar
+                brandName="Telpora"
+                onBrandClick={() => navigateTo('tunnels')}
+                sections={sections}
+                canGoBack={historyIdx > 0}
+                canGoForward={historyIdx < history.length - 1}
+                onGoBack={goBack}
+                onGoForward={goForward}
+                isDark={isDark}
+                onToggleTheme={() => void handleToggleTheme()}
+                titlebarEnd={
+                    <div className="flex items-center gap-2">
+                        {paused.length > 0 && (
+                            <button
+                                type="button"
+                                onClick={() => navigateTo('intercept')}
+                                className="rounded-full bg-warning/15 px-2.5 py-0.5 text-[11px] font-medium text-warning transition-colors hover:bg-warning/25"
+                            >
+                                {paused.length} paused
+                            </button>
+                        )}
+                        {toast && (
+                            <span className="rounded-full bg-card px-3 py-1 text-[11px] font-medium text-foreground">
+                                {toast}
+                            </span>
+                        )}
+                        <button
+                            type="button"
+                            onClick={() => setPaletteOpen(true)}
+                            title="Quick Command (⌘K)"
+                            className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[11px] text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
+                        >
+                            <Command className="size-3" />
+                            <span className="font-mono text-[10px]">⌘K</span>
+                        </button>
+                    </div>
+                }
+                cta={(collapsed) => (
                     <Button
                         variant="accent"
-                        size="sm"
-                        className="w-full justify-start"
+                        title={collapsed ? 'New Tunnel' : undefined}
+                        aria-label="New Tunnel"
+                        className={`h-10 justify-center rounded-xl text-[13.5px] ${collapsed ? 'w-11 px-0' : 'w-full gap-2'}`}
                         onClick={() => {
                             setQuickSharePreset({});
                             setQuickShareOpen(true);
                         }}
                     >
-                        <Plus className="size-3.5" /> Share Local Service
+                        <Plus className="size-4 shrink-0" />
+                        {!collapsed && <span>New Tunnel</span>}
                     </Button>
-                    <button
-                        type="button"
-                        onClick={() => setPaletteOpen(true)}
-                        className="flex w-full cursor-pointer items-center justify-between rounded-md border border-border bg-card/70 px-2.5 py-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-card hover:text-foreground"
-                    >
-                        <span className="flex items-center gap-1.5">
-                            <Command className="size-3" /> Quick Command
-                        </span>
-                        <kbd className="font-mono text-[10px]">⌘K</kbd>
-                    </button>
-                </div>
-
-                {/* Navigation Groups */}
-                <nav className="flex-1 space-y-4 overflow-y-auto px-2 py-1">
-                    {navGroups.map((group) => (
-                        <div key={group.title} className="space-y-0.5">
-                            <p className="px-2 pb-1 text-[10px] font-semibold tracking-wider text-muted-foreground/80 uppercase">
-                                {group.title}
-                            </p>
-                            {group.items.map((item) => {
-                                const active = activeView === item.id;
-                                return (
-                                    <button
-                                        key={item.id}
-                                        type="button"
-                                        onClick={() => setActiveView(item.id)}
-                                        className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                                            active
-                                                ? 'bg-accent/15 text-foreground'
-                                                : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
-                                        }`}
-                                    >
-                                        <span className="flex items-center gap-2">
-                                            <span className={active ? 'text-accent' : ''}>{item.icon}</span>
-                                            <span>{item.label}</span>
-                                        </span>
-                                        {item.badge != null && item.badge > 0 && (
-                                            <Badge
-                                                variant={item.id === 'intercept' ? 'warning' : 'secondary'}
-                                                className="px-1.5 py-0 font-mono text-[10px]"
-                                            >
-                                                {item.badge}
-                                            </Badge>
+                )}
+                accountSection={(collapsed) => (
+                    <DropdownMenu>
+                        <DropdownMenuTrigger
+                            render={
+                                <button
+                                    type="button"
+                                    title={collapsed ? displayName : undefined}
+                                    className={`group flex items-center rounded-xl py-1.5 text-left transition-colors hover:bg-foreground/[0.06] ${
+                                        collapsed ? 'justify-center px-1.5' : 'w-full gap-2.5 px-2'
+                                    }`}
+                                >
+                                    <span className="relative flex size-8 shrink-0 items-center justify-center rounded-full bg-foreground/[0.08] text-xs font-semibold text-foreground">
+                                        {initials}
+                                        {settings.has_auth_token && (
+                                            <span className="absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-card bg-success-solid" />
                                         )}
-                                    </button>
-                                );
-                            })}
-                        </div>
-                    ))}
-                </nav>
-
-                {/* Sidebar Status Footer */}
-                <div className="border-t border-border/70 px-3 py-2.5 text-[11px]">
-                    <div className="flex items-center justify-between">
-                        <span className="font-medium text-foreground">
-                            {settings.has_auth_token ? 'Cloud Connected' : 'Not Signed In'}
-                        </span>
-                        <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-                            {settings.default_region}
-                        </span>
-                    </div>
-                    {!settings.has_auth_token && (
-                        <button
-                            type="button"
-                            onClick={() => setActiveView('settings')}
-                            className="mt-1 cursor-pointer text-[11px] font-medium text-accent hover:underline"
-                        >
-                            Sign in with Device Flow →
-                        </button>
-                    )}
-                </div>
-            </aside>
-
-            {/* Main Content Area */}
-            <div className="flex min-w-0 flex-1 flex-col bg-background">
-                {/* Top Drag Titlebar */}
-                <header
-                    data-tauri-drag-region
-                    className="flex h-11 shrink-0 items-center justify-between border-b border-border px-5"
-                >
-                    <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                        <span className="font-mono text-[11px] uppercase">{activeView}</span>
-                        {paused.length > 0 && (
-                            <button
-                                type="button"
-                                onClick={() => setActiveView('intercept')}
-                                className="cursor-pointer rounded-full border border-amber-500/30 bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-300"
-                            >
-                                {paused.length} request paused in breakpoint →
-                            </button>
-                        )}
-                    </div>
-                    <div className="flex items-center gap-2">
-                        {toast && (
-                            <span className="rounded-md border border-accent/30 bg-accent/12 px-2.5 py-1 text-[11px] text-foreground">
-                                {toast}
-                            </span>
-                        )}
-                        <span className="font-mono text-[11px] text-muted-foreground">v{settings.app_version}</span>
-                    </div>
-                </header>
-
-                {/* Active View Workspace */}
-                <main className="min-h-0 flex-1 overflow-y-auto p-5">
-                    {activeView === 'tunnels' && (
-                        <TunnelsView
-                            tunnels={tunnels}
-                            services={services}
-                            draggingFolder={draggingFolder}
-                            onOpenQuickShare={(preset) => {
-                                setQuickSharePreset(preset ?? {});
-                                setQuickShareOpen(true);
-                            }}
-                            onShareFolder={handleShareFolder}
-                            onShareService={handleShareService}
-                            onStopTunnel={handleStopTunnel}
-                            onStopAll={handleStopAll}
-                            onRefreshServices={refreshServices}
-                            onShowQr={setQrUrl}
-                        />
-                    )}
-                    {activeView === 'inspector' && (
-                        <InspectorView entries={entries} onEntriesChanged={() => void refreshInspector()} />
-                    )}
-                    {activeView === 'intercept' && (
-                        <InterceptView pausedFromEvents={paused} onPausedChanged={setPaused} />
-                    )}
-                    {activeView === 'inbox' && <InboxView />}
-                    {activeView === 'stacks' && (
-                        <StacksView
-                            recentPaths={settings.desktop.recent_stack_paths}
-                            activeTunnels={tunnels}
-                            onStackStarted={(started) =>
-                                setTunnels((prev) => [...prev.filter((t) => t.id !== started.id), started])
+                                    </span>
+                                    {!collapsed && (
+                                        <>
+                                            <span className="min-w-0 flex-1">
+                                                <span className="block truncate text-[13px] font-medium leading-tight text-foreground">
+                                                    {displayName}
+                                                </span>
+                                                <span className="block truncate text-[11px] leading-tight text-muted-foreground">
+                                                    {displaySub}
+                                                </span>
+                                            </span>
+                                            <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-foreground" />
+                                        </>
+                                    )}
+                                </button>
                             }
                         />
-                    )}
-                    {activeView === 'resources' && <ResourcesView />}
-                    {activeView === 'alerts' && <AlertsView />}
-                    {activeView === 'regions' && (
-                        <RegionsView
-                            selectedRegion={settings.default_region}
-                            onRegionChanged={(region) => setSettings((s) => ({ ...s, default_region: region }))}
-                        />
-                    )}
-                    {activeView === 'settings' && (
-                        <SettingsView settings={settings} entries={entries} onSettingsUpdated={setSettings} />
-                    )}
-                </main>
-            </div>
+                        <DropdownMenuContent
+                            align="start"
+                            side={collapsed ? 'right' : 'top'}
+                            sideOffset={8}
+                            className="w-64"
+                        >
+                            <DropdownMenuGroup>
+                                <DropdownMenuLabel className="py-2">
+                                    <div className="flex items-center gap-2.5">
+                                        <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-foreground/[0.08] text-xs font-semibold text-foreground">
+                                            {initials}
+                                        </span>
+                                        <div className="min-w-0 flex-1">
+                                            <div className="flex items-center gap-1.5">
+                                                <span className="truncate text-[13px] font-semibold text-foreground">
+                                                    {profile?.userName ?? displayName}
+                                                </span>
+                                                {profile?.planName && (
+                                                    <Badge variant="secondary" className="px-1.5 py-0 text-[10px]">
+                                                        {profile.planName}
+                                                    </Badge>
+                                                )}
+                                            </div>
+                                            <p className="truncate font-mono text-[11px] font-normal text-muted-foreground">
+                                                {profile?.userEmail || settings.control_url}
+                                            </p>
+                                        </div>
+                                        {settings.has_auth_token && <Check className="size-3.5 shrink-0 text-success" />}
+                                    </div>
+                                </DropdownMenuLabel>
+                            </DropdownMenuGroup>
 
-            {/* Global Modals */}
+                            <DropdownMenuSeparator />
+
+                            <DropdownMenuItem onClick={() => navigateTo('settings')}>
+                                <Settings className="size-4" />
+                                <span>Account &amp; Settings</span>
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => navigateTo('resources')}>
+                                <Shield className="size-4" />
+                                <span>Cloud Resources</span>
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => navigateTo('regions')}>
+                                <Globe className="size-4" />
+                                <span className="flex-1">Edge Region</span>
+                                <span className="font-mono text-[11px] text-muted-foreground">
+                                    {settings.default_region}
+                                </span>
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => void handleToggleTheme()}>
+                                {isDark ? <Sun className="size-4" /> : <Moon className="size-4" />}
+                                <span>{isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}</span>
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => void openExternalUrl(settings.control_url)}>
+                                <ExternalLink className="size-4" />
+                                <span>Open Web Console</span>
+                            </DropdownMenuItem>
+
+                            <DropdownMenuSeparator />
+
+                            {settings.has_auth_token ? (
+                                <DropdownMenuItem variant="destructive" onClick={() => void handleAccountSignOut()}>
+                                    <LogOut className="size-4" />
+                                    <span>Sign out</span>
+                                </DropdownMenuItem>
+                            ) : (
+                                <DropdownMenuItem onClick={() => navigateTo('settings')}>
+                                    <LogIn className="size-4" />
+                                    <span>Sign in via Browser…</span>
+                                </DropdownMenuItem>
+                            )}
+                        </DropdownMenuContent>
+                    </DropdownMenu>
+                )}
+            >
+                {activeView === 'tunnels' && (
+                    <TunnelsView
+                        tunnels={tunnels}
+                        services={services}
+                        defaultRegion={settings.default_region}
+                        draggingFolder={draggingFolder}
+                        onOpenQuickShare={(preset) => {
+                            setQuickSharePreset(preset ?? {});
+                            setQuickShareOpen(true);
+                        }}
+                        onShareFolder={handleShareFolder}
+                        onShareService={handleShareService}
+                        onStopTunnel={handleStopTunnel}
+                        onStopAll={handleStopAll}
+                        onRefreshServices={refreshServices}
+                        onShowQr={setQrUrl}
+                    />
+                )}
+                {activeView === 'inspector' && (
+                    <InspectorView entries={entries} onEntriesChanged={() => void refreshInspector()} />
+                )}
+                {activeView === 'intercept' && (
+                    <InterceptView pausedFromEvents={paused} onPausedChanged={setPaused} />
+                )}
+                {activeView === 'inbox' && <InboxView />}
+                {activeView === 'stacks' && (
+                    <StacksView
+                        recentPaths={settings.desktop.recent_stack_paths}
+                        activeTunnels={tunnels}
+                        onStackStarted={(started) =>
+                            setTunnels((prev) => [...prev.filter((t) => t.id !== started.id), started])
+                        }
+                    />
+                )}
+                {activeView === 'resources' && <ResourcesView />}
+                {activeView === 'alerts' && <AlertsView />}
+                {activeView === 'regions' && (
+                    <RegionsView
+                        selectedRegion={settings.default_region}
+                        onRegionChanged={(region) => setSettings((s) => ({ ...s, default_region: region }))}
+                    />
+                )}
+                {activeView === 'settings' && (
+                    <SettingsView settings={settings} entries={entries} onSettingsUpdated={setSettings} />
+                )}
+            </AppShell>
+
             <QuickShareDialog
                 key={`${quickSharePreset.mode ?? 'http'}-${quickSharePreset.target ?? ''}-${quickShareOpen ? 'open' : 'closed'}`}
                 open={quickShareOpen}
@@ -446,7 +601,7 @@ export function WorkbenchApp() {
                 initialSubdomain={quickSharePreset.subdomain ?? ''}
                 onStarted={(started) => {
                     setTunnels((prev) => [...prev.filter((t) => t.id !== started.id), started]);
-                    setActiveView('tunnels');
+                    navigateTo('tunnels');
                     flash(`Started ${started.name}`);
                 }}
             />
@@ -457,7 +612,7 @@ export function WorkbenchApp() {
                 tunnels={tunnels}
                 services={services}
                 entries={entries}
-                onNavigate={setActiveView}
+                onNavigate={navigateTo}
                 onOpenQuickShare={() => {
                     setQuickSharePreset({});
                     setQuickShareOpen(true);
@@ -476,13 +631,13 @@ export function WorkbenchApp() {
                 onReplayEntry={(id) => {
                     void inspectorReplay(id).then(() => {
                         void refreshInspector();
-                        setActiveView('inspector');
+                        navigateTo('inspector');
                         flash('Replayed 5xx request.');
                     });
                 }}
             />
 
             <QrModal url={qrUrl} onClose={() => setQrUrl(null)} />
-        </div>
+        </>
     );
 }

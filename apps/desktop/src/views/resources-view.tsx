@@ -5,9 +5,11 @@ import { Badge } from '@telpora/ui/badge';
 import { Button } from '@telpora/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@telpora/ui/card';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@telpora/ui/dialog';
-import { Input, Textarea } from '@telpora/ui/input';
+import { Input } from '@telpora/ui/input';
+import { PageHeader } from '@telpora/ui/page-header';
+import { Textarea } from '@telpora/ui/textarea';
 import { Switch } from '@telpora/ui/switch';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@telpora/ui/tabs';
+import { UnderlineTabs } from '@telpora/ui/underline-tabs';
 import {
     cloudDomainsCreate,
     cloudDomainsDelete,
@@ -62,6 +64,7 @@ interface TokenItem {
 }
 
 export function ResourcesView() {
+    const [tab, setTab] = useState<'subdomains' | 'domains' | 'tcp' | 'tokens'>('subdomains');
     const [subdomains, setSubdomains] = useState<SubdomainItem[]>([]);
     const [domains, setDomains] = useState<DomainItem[]>([]);
     const [ports, setPorts] = useState<TcpPortItem[]>([]);
@@ -200,45 +203,51 @@ export function ResourcesView() {
     }
 
     return (
-        <div className="space-y-4">
-            <div className="flex items-center justify-between">
+        <div>
+            <PageHeader
+                title="Resources"
+                description="Manage reserved subdomains, custom domains with On-Demand TLS, static TCP ports, and scoped API tokens."
+                actions={
+                    <Button
+                        variant="ghost"
+                        size="icon"
+                        disabled={loading}
+                        aria-label="Refresh resources"
+                        onClick={() => void refresh()}
+                    >
+                        <RefreshCw className={`size-4 ${loading ? 'animate-spin' : ''}`} />
+                    </Button>
+                }
+            />
+
+            {notice && <div className="mb-5 rounded-2xl bg-success/10 px-4 py-3 text-xs font-medium text-success">{notice}</div>}
+            {error && <div className="mb-5 rounded-2xl bg-destructive/12 px-4 py-3 text-xs font-medium text-destructive">{error}</div>}
+
+            <UnderlineTabs
+                className="mb-6"
+                value={tab}
+                onChange={setTab}
+                tabs={[
+                    { key: 'subdomains', label: 'Subdomains', icon: <Globe className="size-4" />, count: subdomains.length },
+                    { key: 'domains', label: 'Custom Domains', icon: <Shield className="size-4" />, count: domains.length },
+                    { key: 'tcp', label: 'TCP Ports', icon: <Network className="size-4" />, count: ports.length },
+                    {
+                        key: 'tokens',
+                        label: 'API Tokens',
+                        icon: <Key className="size-4" />,
+                        count: tokens.filter((t) => !t.revoked_at).length,
+                    },
+                ]}
+            />
+
+            {/* Reserved Subdomains */}
+            {tab === 'subdomains' && (
                 <div>
-                    <h1 className="text-base font-semibold tracking-tight">Cloud Resources</h1>
-                    <p className="text-xs text-muted-foreground">
-                        Manage reserved subdomains, custom domains with On-Demand TLS, static TCP ports, and scoped API tokens.
-                    </p>
-                </div>
-                <Button variant="outline" size="sm" disabled={loading} onClick={() => void refresh()}>
-                    <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
-                </Button>
-            </div>
-
-            {notice && <div className="rounded-md border border-accent/30 bg-accent/10 px-3 py-1.5 text-xs">{notice}</div>}
-            {error && <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-1.5 text-xs text-destructive">{error}</div>}
-
-            <Tabs defaultValue="subdomains">
-                <TabsList>
-                    <TabsTrigger value="subdomains">
-                        <Globe className="size-3.5" /> Subdomains ({subdomains.length})
-                    </TabsTrigger>
-                    <TabsTrigger value="domains">
-                        <Shield className="size-3.5" /> Custom Domains ({domains.length})
-                    </TabsTrigger>
-                    <TabsTrigger value="tcp">
-                        <Network className="size-3.5" /> Static TCP Ports ({ports.length})
-                    </TabsTrigger>
-                    <TabsTrigger value="tokens">
-                        <Key className="size-3.5" /> API Tokens ({tokens.filter((t) => !t.revoked_at).length})
-                    </TabsTrigger>
-                </TabsList>
-
-                {/* Reserved Subdomains */}
-                <TabsContent value="subdomains" className="mt-3">
                     <Card>
                         <CardHeader>
                             <div>
                                 <CardTitle>Reserved Subdomains</CardTitle>
-                                <CardDescription>Lock permanent subdomains and toggle offline Cloud Webhook Inbox capture.</CardDescription>
+                                <CardDescription>Lock permanent subdomains and toggle offline Inbox capture.</CardDescription>
                             </div>
                         </CardHeader>
                         <CardContent className="space-y-3">
@@ -249,7 +258,7 @@ export function ResourcesView() {
                                     onChange={(e) => setNewSub(e.target.value)}
                                     className="font-mono"
                                 />
-                                <Button variant="accent" onClick={() => void handleAddSubdomain()}>
+                                <Button variant="default" onClick={() => void handleAddSubdomain()}>
                                     <Plus className="size-3.5" /> Reserve
                                 </Button>
                             </div>
@@ -286,10 +295,12 @@ export function ResourcesView() {
                             </div>
                         </CardContent>
                     </Card>
-                </TabsContent>
+                </div>
+            )}
 
-                {/* Custom Domains */}
-                <TabsContent value="domains" className="mt-3">
+            {/* Custom Domains */}
+            {tab === 'domains' && (
+                <div>
                     <Card>
                         <CardHeader>
                             <div>
@@ -305,7 +316,7 @@ export function ResourcesView() {
                                     onChange={(e) => setNewDomain(e.target.value)}
                                     className="font-mono"
                                 />
-                                <Button variant="accent" onClick={() => void handleAddDomain()}>
+                                <Button variant="default" onClick={() => void handleAddDomain()}>
                                     <Plus className="size-3.5" /> Add Domain
                                 </Button>
                             </div>
@@ -369,10 +380,12 @@ export function ResourcesView() {
                             </div>
                         </CardContent>
                     </Card>
-                </TabsContent>
+                </div>
+            )}
 
-                {/* Static TCP Ports */}
-                <TabsContent value="tcp" className="mt-3">
+            {/* Static TCP Ports */}
+            {tab === 'tcp' && (
+                <div>
                     <Card>
                         <CardHeader>
                             <div>
@@ -394,7 +407,7 @@ export function ResourcesView() {
                                     onChange={(e) => setTcpRegion(e.target.value)}
                                     className="col-span-4 font-mono"
                                 />
-                                <Button variant="accent" className="col-span-2" onClick={() => void handleAllocateTcp()}>
+                                <Button variant="default" className="col-span-2" onClick={() => void handleAllocateTcp()}>
                                     <Plus className="size-3.5" /> Allocate
                                 </Button>
                             </div>
@@ -426,18 +439,20 @@ export function ResourcesView() {
                             </div>
                         </CardContent>
                     </Card>
-                </TabsContent>
+                </div>
+            )}
 
-                {/* Scoped API Tokens */}
-                <TabsContent value="tokens" className="mt-3 space-y-3">
+            {/* Scoped API Tokens */}
+            {tab === 'tokens' && (
+                <div className="space-y-4">
                     {mintedPlainToken && (
-                        <div className="flex items-center justify-between gap-3 rounded-lg border border-accent bg-accent/12 p-3">
+                        <div className="flex items-center justify-between gap-3 rounded-lg border border-brand-accent bg-brand-accent/12 p-3">
                             <div className="min-w-0">
                                 <p className="text-xs font-semibold">Copy your new API token now — it won’t be shown again:</p>
                                 <code className="selectable mt-1 block truncate font-mono text-xs">{mintedPlainToken}</code>
                             </div>
                             <Button
-                                variant="accent"
+                                variant="default"
                                 size="sm"
                                 onClick={() => {
                                     void copyToClipboard(mintedPlainToken);
@@ -479,7 +494,7 @@ export function ResourcesView() {
                                     onChange={(e) => setTokenDays(e.target.value)}
                                     className="col-span-2 font-mono"
                                 />
-                                <Button variant="accent" className="col-span-2" onClick={() => void handleMintToken()}>
+                                <Button variant="default" className="col-span-2" onClick={() => void handleMintToken()}>
                                     <Plus className="size-3.5" /> Issue
                                 </Button>
                             </div>
@@ -493,7 +508,7 @@ export function ResourcesView() {
                                             onClick={() => toggleScope(sc)}
                                             className={`cursor-pointer rounded border px-2 py-0.5 font-mono text-[11px] ${
                                                 active
-                                                    ? 'border-accent bg-accent/15 text-foreground'
+                                                    ? 'border-brand-accent bg-brand-accent/15 text-foreground'
                                                     : 'border-border bg-card text-muted-foreground'
                                             }`}
                                         >
@@ -541,8 +556,8 @@ export function ResourcesView() {
                             </div>
                         </CardContent>
                     </Card>
-                </TabsContent>
-            </Tabs>
+                </div>
+            )}
 
             <Dialog open={Boolean(editingDomain)} onOpenChange={(open) => !open && setEditingDomain(null)}>
                 <DialogContent className="max-w-lg">
@@ -558,7 +573,7 @@ export function ResourcesView() {
                     />
                     <DialogFooter>
                         <Button variant="outline" onClick={() => setEditingDomain(null)}>Cancel</Button>
-                        <Button variant="accent" onClick={() => void handleSaveErrorHtml()}>Save HTML</Button>
+                        <Button variant="default" onClick={() => void handleSaveErrorHtml()}>Save HTML</Button>
                     </DialogFooter>
                 </DialogContent>
             </Dialog>

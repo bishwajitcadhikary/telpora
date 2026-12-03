@@ -1,7 +1,7 @@
 import '../css/app.css';
 import { createInertiaApp, router } from '@inertiajs/react';
-
-import { ToastProvider } from '@/components/ui/toast';
+import { Toaster } from '@telpora/ui/toast';
+import { TooltipProvider } from '@telpora/ui/tooltip';
 
 void createInertiaApp({
     serverHead: true,
@@ -9,7 +9,11 @@ void createInertiaApp({
         color: '#10b981',
     },
     withApp(app) {
-        return <ToastProvider>{app}</ToastProvider>;
+        return (
+            <TooltipProvider>
+                <Toaster>{app}</Toaster>
+            </TooltipProvider>
+        );
     },
 });
 

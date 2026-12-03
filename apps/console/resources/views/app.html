@@ -3,17 +3,25 @@
     <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
+        <script>
+            (function () {
+                try {
+                    const stored = localStorage.getItem('telpora-theme');
+                    const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+                    if (stored === 'dark' || (!stored && prefersDark)) {
+                        document.documentElement.classList.add('dark');
+                    }
+                } catch {}
+            })();
+        </script>
         <link rel="preconnect" href="https://fonts.bunny.net">
-        <link
-            rel="stylesheet"
-            href="https://fonts.bunny.net/css?family=manrope:400,500,600,700|fira-code:400,500,600"
-        >
+        <link rel="stylesheet" href="https://fonts.bunny.net/css?family=fira-code:400,500,600">
 
         {{ vite_react_refresh() }}
         {{ vite("resources/js/app.tsx", "resources/js/pages/" ~ page.component ~ ".tsx") }}
         {{ inertia_head }}
     </head>
-    <body class="min-h-screen bg-background font-sans text-foreground antialiased selection:bg-accent/20 selection:text-foreground">
+    <body class="min-h-screen bg-background font-sans text-foreground antialiased selection:bg-primary/15 selection:text-foreground">
         {{ inertia }}
     </body>
 </html>
