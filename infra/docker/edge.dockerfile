@@ -1,5 +1,6 @@
 # Multi-stage minimal production Dockerfile for standalone `telpora-edge` (`apps/edge`)
 FROM rust:bookworm AS builder
+ARG TARGETARCH
 WORKDIR /app
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
@@ -9,8 +10,8 @@ COPY apps/cli/Cargo.toml ./apps/cli/Cargo.toml
 COPY apps/desktop/src-tauri/Cargo.toml ./apps/desktop/src-tauri/Cargo.toml
 RUN mkdir -p apps/console/src apps/cli/src apps/desktop/src-tauri/src \
     && touch apps/console/src/lib.rs apps/cli/src/main.rs apps/desktop/src-tauri/src/lib.rs
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/app/target \
+RUN --mount=type=cache,id=cargo-registry-edge-${TARGETARCH},sharing=locked,target=/usr/local/cargo/registry \
+    --mount=type=cache,id=cargo-target-edge-${TARGETARCH},sharing=locked,target=/app/target \
     cargo build --release -p telpora-edged --bin telpora-edge \
     && cp /app/target/release/telpora-edge /tmp/telpora-edge
 

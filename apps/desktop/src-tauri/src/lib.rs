@@ -17,6 +17,7 @@ use telpora_client::tunnel::manager::{ManagedTunnelSnapshot, TunnelManagerEvent}
 
 use crate::state::{AppState, DaemonBackend};
 
+#[allow(unused_variables)]
 fn apply_native_vibrancy(app: &AppHandle) {
     #[cfg(target_os = "macos")]
     {
