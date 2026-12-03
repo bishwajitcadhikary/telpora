@@ -1,7 +1,7 @@
 {
   "name": "@telpora/desktop",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.0-alpha.1",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -31,8 +31,10 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "lucide-react": "^1.85.0",
+    "motion": "^14.14.0",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
+    "sonner": "^2.0.8",
     "tailwind-merge": "^3.7.2"
   },
   "devDependencies": {

@@ -60,3 +60,57 @@
 .dark .cm-editor.cm-focused .cm-selectionBackground {
     background-color: hsla(82, 64%, 72%, 0.34) !important;
 }
+
+/* Telpora Design System — Sonner Toast overrides */
+[data-sonner-toast].telpora-toast {
+    background: color-mix(in srgb, var(--popover) 94%, transparent) !important;
+    color: var(--popover-foreground) !important;
+    border: 1px solid var(--border) !important;
+    border-radius: 16px !important;
+    box-shadow: var(--dropdown-shadow) !important;
+    padding: 12px 14px !important;
+    gap: 10px !important;
+    align-items: flex-start !important;
+}
+
+[data-sonner-toast].telpora-toast[data-type='success'] {
+    border-color: color-mix(in srgb, var(--success) 26%, var(--border)) !important;
+}
+
+[data-sonner-toast].telpora-toast[data-type='error'] {
+    border-color: color-mix(in srgb, var(--destructive) 32%, var(--border)) !important;
+}
+
+[data-sonner-toast].telpora-toast[data-type='warning'] {
+    border-color: color-mix(in srgb, var(--warning) 32%, var(--border)) !important;
+}
+
+[data-sonner-toast] .telpora-toast-action {
+    border-radius: 9999px !important;
+    background: var(--primary) !important;
+    color: var(--primary-foreground) !important;
+    font-size: 11px !important;
+    font-weight: 500 !important;
+    height: 26px !important;
+    padding: 0 10px !important;
+    transition: opacity 150ms ease !important;
+}
+
+[data-sonner-toast] .telpora-toast-action:hover {
+    opacity: 0.9 !important;
+}
+
+[data-sonner-toast] .telpora-toast-cancel {
+    border-radius: 9999px !important;
+    background: var(--secondary) !important;
+    color: var(--secondary-foreground) !important;
+    font-size: 11px !important;
+    font-weight: 500 !important;
+    height: 26px !important;
+    padding: 0 10px !important;
+    transition: background-color 150ms ease !important;
+}
+
+[data-sonner-toast] .telpora-toast-cancel:hover {
+    background: var(--accent) !important;
+}

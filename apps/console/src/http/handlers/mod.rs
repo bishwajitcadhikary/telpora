@@ -1,4 +1,5 @@
 pub mod admin;
+pub mod agent_discovery;
 pub mod alert_channels;
 pub mod api;
 pub mod api_tokens;

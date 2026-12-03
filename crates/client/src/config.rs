@@ -47,6 +47,8 @@ pub struct DesktopPreferences {
     #[serde(default = "default_theme")]
     pub theme: String,
     #[serde(default)]
+    pub onboarding_completed: bool,
+    #[serde(default)]
     pub recent_stack_paths: Vec<String>,
     #[serde(default)]
     pub recent_static_folders: Vec<SavedStaticFolder>,
@@ -79,6 +81,7 @@ impl Default for DesktopPreferences {
             notify_on_inbox_replay: true,
             os_notifications: true,
             theme: default_theme(),
+            onboarding_completed: false,
             recent_stack_paths: Vec::new(),
             recent_static_folders: Vec::new(),
         }
@@ -188,7 +191,7 @@ impl Default for GlobalConfig {
 }
 
 fn default_control_url() -> String {
-    "https://telpora.io".to_owned()
+    "https://telpora.qzz.io".to_owned()
 }
 
 fn default_region() -> String {

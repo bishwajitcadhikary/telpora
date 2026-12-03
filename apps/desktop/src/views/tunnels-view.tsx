@@ -335,7 +335,7 @@ export function TunnelsView({
         <div>
             <PageHeader
                 title="Tunnels"
-                description="Manage local services, active multiplexed tunnels, and remembered static folder shares."
+                description="Share local services, active tunnels, and static folders over HTTPS or TCP."
                 actions={
                     <>
                         <Button

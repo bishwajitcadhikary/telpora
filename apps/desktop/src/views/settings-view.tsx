@@ -14,6 +14,7 @@ import {
     Cpu,
     Download,
     ExternalLink,
+    FlaskConical,
     Globe,
     KeyRound,
     Loader2,
@@ -22,6 +23,7 @@ import {
     Play,
     Plus,
     RefreshCw,
+    RotateCcw,
     ShieldCheck,
     SlidersHorizontal,
     Sparkles,
@@ -30,7 +32,9 @@ import {
     User,
 } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { toast } from 'sonner';
 
+import { AiMcpSettingsPanel } from '@/components/ai-mcp-settings-panel';
 import { AppSelect } from '@/components/app-select';
 import { CodeEditor } from '@/components/code-editor';
 import { ConfirmDialog } from '@/components/confirm-dialog';
@@ -40,7 +44,6 @@ import {
     authPollDeviceFlow,
     authSetToken,
     authStartDeviceFlow,
-    authSwitchConsoleUrl,
     authWhoami,
     cliInstall,
     cliStatus,
@@ -67,13 +70,17 @@ import type {
     UpdateCheckResult,
 } from '@/lib/types';
 
-type SettingsSectionId = 'account' | 'appearance' | 'cli' | 'decoders' | 'updates';
+type SettingsSectionId = 'account' | 'appearance' | 'ai' | 'cli' | 'decoders' | 'updates';
 
 interface SettingsViewProps {
     settings: DesktopSettingsResponse;
     entries: TrafficEntry[];
+    demoMode?: boolean;
+    onToggleDemoMode?: (enabled: boolean) => void;
+    onResetDemoData?: () => void;
+    onOpenWizard?: (step?: 'welcome' | 'connect') => void;
     onSettingsUpdated: (next: DesktopSettingsResponse) => void;
-    onConsoleSwitched: (next: DesktopSettingsResponse) => void;
+    onSignedOut?: () => void;
 }
 
 const SAMPLE_CUSTOM_DECODER = `id = "acme-billing"
@@ -225,14 +232,23 @@ function ThemeMiniPreview({ mode }: { mode: 'light' | 'dark' }) {
 const SETTINGS_NAV: { id: SettingsSectionId; label: string; icon: ReactNode }[] = [
     { id: 'account', label: 'Account', icon: <User className="size-4" /> },
     { id: 'appearance', label: 'Appearance', icon: <Palette className="size-4" /> },
+    { id: 'ai', label: 'AI & MCP', icon: <Sparkles className="size-4" /> },
     { id: 'cli', label: 'CLI & Runtime', icon: <Terminal className="size-4" /> },
     { id: 'decoders', label: 'Decoders', icon: <Code2 className="size-4" /> },
     { id: 'updates', label: 'Updates', icon: <Download className="size-4" /> },
 ];
 
-export function SettingsView({ settings, entries, onSettingsUpdated, onConsoleSwitched }: SettingsViewProps) {
+export function SettingsView({
+    settings,
+    entries,
+    demoMode = false,
+    onToggleDemoMode,
+    onResetDemoData,
+    onOpenWizard,
+    onSettingsUpdated,
+    onSignedOut,
+}: SettingsViewProps) {
     const [section, setSection] = useState<SettingsSectionId>('account');
-    const [consoleUrl, setConsoleUrl] = useState(settings.control_url);
     const [manualToken, setManualToken] = useState('');
     const [whoami, setWhoami] = useState<Record<string, unknown> | null>(null);
     const [usage, setUsage] = useState<Record<string, unknown> | null>(null);
@@ -252,19 +268,12 @@ export function SettingsView({ settings, entries, onSettingsUpdated, onConsoleSw
 
     const [busyAction, setBusyAction] = useState<string | null>(null);
     const [copiedKey, setCopiedKey] = useState<string | null>(null);
-    const [notice, setNotice] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
 
     // Confirmation dialogs for dangerous actions
-    const [confirmSwitchConsole, setConfirmSwitchConsole] = useState(false);
     const [confirmSignOut, setConfirmSignOut] = useState(false);
     const [confirmUnlinkCli, setConfirmUnlinkCli] = useState(false);
     const [confirmDeleteDecoder, setConfirmDeleteDecoder] = useState<DecoderSummary | null>(null);
-
-    // Keep Console URL input synced whenever persisted settings change
-    useEffect(() => {
-        setConsoleUrl(settings.control_url);
-    }, [settings.control_url]);
 
     const loadExtras = useCallback(async () => {
         setRefreshingAccount(true);
@@ -301,35 +310,10 @@ export function SettingsView({ settings, entries, onSettingsUpdated, onConsoleSw
         };
     }, [loadExtras]);
 
-    const normalizedCurrentUrl = settings.control_url.trim().replace(/\/+$/, '');
-    const normalizedDraftUrl = consoleUrl.trim().replace(/\/+$/, '');
-    const consoleUrlDirty = normalizedDraftUrl.length > 0 && normalizedDraftUrl !== normalizedCurrentUrl;
-
     async function handleCopyText(key: string, val: string) {
         await copyToClipboard(val);
         setCopiedKey(key);
         window.setTimeout(() => setCopiedKey((c) => (c === key ? null : c)), 1400);
-    }
-
-    async function handleConfirmSwitchConsole() {
-        setError(null);
-        setBusyAction('switch-console');
-        try {
-            if (pollRef.current) window.clearInterval(pollRef.current);
-            setDeviceSession(null);
-            setDeviceStatus(null);
-            const fresh = await authSwitchConsoleUrl(normalizedDraftUrl);
-            setWhoami(null);
-            setUsage(null);
-            setManualToken('');
-            setConfirmSwitchConsole(false);
-            onConsoleSwitched(fresh);
-            setNotice(`Switched Console URL to ${fresh.control_url}. Previous session and tunnels were cleared.`);
-        } catch (err) {
-            setError(String(err));
-        } finally {
-            setBusyAction(null);
-        }
     }
 
     async function handleStartDeviceLogin() {
@@ -350,17 +334,20 @@ export function SettingsView({ settings, entries, onSettingsUpdated, onConsoleSw
                     if (pollRef.current) window.clearInterval(pollRef.current);
                     setDeviceSession(null);
                     setDeviceStatus(null);
-                    setNotice('Signed in via Device Flow.');
+                    toast.success('Signed in via Device Flow');
                     const next = await settingsSave({ control_url: targetUrl });
                     if (next?.desktop) onSettingsUpdated(next);
                 } else if (res.status === 'denied' || res.status === 'expired' || res.status === 'error') {
                     if (pollRef.current) window.clearInterval(pollRef.current);
                     setDeviceSession(null);
-                    setError(res.status === 'error' ? res.message : `Device flow ${res.status}.`);
+                    const msg = res.status === 'error' ? res.message : `Device flow ${res.status}.`;
+                    setError(msg);
+                    toast.error('Sign-in failed', { description: msg });
                 }
             }, Math.max(2000, session.interval * 1000));
         } catch (err) {
             setError(String(err));
+            toast.error('Device login failed', { description: String(err) });
             setDeviceStatus(null);
         } finally {
             setBusyAction(null);
@@ -375,11 +362,12 @@ export function SettingsView({ settings, entries, onSettingsUpdated, onConsoleSw
             const w = await authSetToken(manualToken.trim(), settings.control_url);
             setWhoami(w);
             setManualToken('');
-            setNotice('API token verified and saved securely.');
+            toast.success('API token verified and saved');
             const next = await settingsSave({ control_url: settings.control_url });
             if (next?.desktop) onSettingsUpdated(next);
         } catch (err) {
             setError(String(err));
+            toast.error('Token verification failed', { description: String(err) });
         } finally {
             setBusyAction(null);
         }
@@ -398,9 +386,11 @@ export function SettingsView({ settings, entries, onSettingsUpdated, onConsoleSw
                 onSettingsUpdated({ ...settings, has_auth_token: false, auth_token_masked: '' });
             }
             setConfirmSignOut(false);
-            setNotice('Signed out and stopped active tunnels.');
+            toast.info('Signed out and stopped active tunnels');
+            onSignedOut?.();
         } catch (err) {
             setError(String(err));
+            toast.error('Sign out failed', { description: String(err) });
         } finally {
             setBusyAction(null);
         }
@@ -421,9 +411,10 @@ export function SettingsView({ settings, entries, onSettingsUpdated, onConsoleSw
         try {
             const s = await cliInstall();
             setCli(s);
-            setNotice('Installed telpora CLI symlink onto PATH.');
+            toast.success('Installed telpora CLI symlink onto PATH');
         } catch (e) {
             setError(String(e));
+            toast.error('CLI install failed', { description: String(e) });
         } finally {
             setBusyAction(null);
         }
@@ -436,9 +427,10 @@ export function SettingsView({ settings, entries, onSettingsUpdated, onConsoleSw
             const s = await cliUninstall();
             setCli(s);
             setConfirmUnlinkCli(false);
-            setNotice('Removed Desktop-managed CLI symlink.');
+            toast.info('Removed Desktop-managed CLI symlink');
         } catch (e) {
             setError(String(e));
+            toast.error('CLI unlink failed', { description: String(e) });
         } finally {
             setBusyAction(null);
         }
@@ -449,10 +441,13 @@ export function SettingsView({ settings, entries, onSettingsUpdated, onConsoleSw
         setBusyAction('save-decoder');
         try {
             const saved = await decodersSave(selectedDecoderStem, decoderToml);
-            setNotice(`Saved custom decoder "${saved.title}" and hot-reloaded Inspector.`);
+            toast.success(`Saved custom decoder "${saved.title}"`, {
+                description: 'Inspector reloaded with updated decoder.',
+            });
             setDecoders(await decodersList());
         } catch (err) {
             setError(String(err));
+            toast.error('Failed to save decoder', { description: String(err) });
         } finally {
             setBusyAction(null);
         }
@@ -464,10 +459,12 @@ export function SettingsView({ settings, entries, onSettingsUpdated, onConsoleSw
         try {
             await decodersDelete(confirmDeleteDecoder.id);
             setDecoders(await decodersList());
+            const deletedTitle = confirmDeleteDecoder.title;
             setConfirmDeleteDecoder(null);
-            setNotice(`Deleted custom decoder "${confirmDeleteDecoder.title}".`);
+            toast.success(`Deleted custom decoder "${deletedTitle}"`);
         } catch (err) {
             setError(String(err));
+            toast.error('Failed to delete decoder', { description: String(err) });
         } finally {
             setBusyAction(null);
         }
@@ -543,17 +540,9 @@ export function SettingsView({ settings, entries, onSettingsUpdated, onConsoleSw
         <div className="pb-10">
             <PageHeader
                 title="Settings"
-                description="Manage your Console connection, account quotas, appearance, unified daemon, CLI, and custom webhook decoders."
+                description="Manage your account, appearance, background service, CLI, AI integrations, and webhook decoders."
             />
 
-            {notice && (
-                <div className="mb-5 flex items-center justify-between gap-3 rounded-2xl bg-success/10 px-4 py-3 text-xs font-medium text-success">
-                    <span>{notice}</span>
-                    <button type="button" onClick={() => setNotice(null)} className="shrink-0 opacity-70 hover:opacity-100">
-                        Dismiss
-                    </button>
-                </div>
-            )}
             {error && (
                 <div className="mb-5 flex items-center justify-between gap-3 rounded-2xl bg-destructive/12 px-4 py-3 text-xs font-medium text-destructive">
                     <span className="break-words">{error}</span>
@@ -593,68 +582,21 @@ export function SettingsView({ settings, entries, onSettingsUpdated, onConsoleSw
                 <div className="min-w-0 space-y-5">
                     {section === 'account' && (
                         <>
-                            {/* Console URL Card */}
-                            <SectionCard
-                                icon={<Globe className="size-[18px]" />}
-                                title="Console Connection"
-                                description="The Telpora Console server used by Desktop, CLI, and the local daemon."
-                                action={
-                                    <Button
-                                        variant="outline"
-                                        size="sm"
-                                        onClick={() => void openExternalUrl(settings.control_url)}
-                                    >
-                                        <ExternalLink className="size-3.5" />
-                                        Open Console
-                                    </Button>
-                                }
-                            >
-                                <div className="space-y-2.5">
-                                    <div className="flex flex-wrap items-end gap-2.5">
-                                        <label className="min-w-[220px] flex-1 space-y-1.5">
-                                            <div className="flex items-center gap-2">
-                                                <span className="text-xs font-medium text-muted-foreground">
-                                                    Console URL
-                                                </span>
-                                                {consoleUrlDirty && (
-                                                    <Badge variant="warning" className="px-1.5 py-0 text-[10px]">
-                                                        Unsaved change
-                                                    </Badge>
-                                                )}
-                                            </div>
-                                            <Input
-                                                value={consoleUrl}
-                                                onChange={(e) => setConsoleUrl(e.target.value)}
-                                                placeholder="https://telpora.io"
-                                                className="font-mono text-xs"
-                                            />
-                                        </label>
-                                        <Button
-                                            variant={consoleUrlDirty ? 'default' : 'secondary'}
-                                            size="default"
-                                            disabled={!consoleUrlDirty || busyAction === 'switch-console'}
-                                            onClick={() => setConfirmSwitchConsole(true)}
-                                        >
-                                            {busyAction === 'switch-console' && (
-                                                <Loader2 className="size-4 animate-spin" />
-                                            )}
-                                            Switch Console
-                                        </Button>
-                                    </div>
-                                    <p className="text-[11px] text-muted-foreground">
-                                        Changing the Console URL stops active tunnels, signs out the current token, and clears
-                                        previous workspace state so no stale credentials carry over.
-                                    </p>
-                                </div>
-                            </SectionCard>
-
                             {/* Account Identity, Workspace & Token Details */}
                             <SectionCard
                                 icon={<User className="size-[18px]" />}
                                 title="Account & Workspace"
                                 description="Identity, workspace membership, and API token shared between Desktop and CLI."
                                 action={
-                                    <div className="flex items-center gap-2">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <Button
+                                            variant="outline"
+                                            size="sm"
+                                            onClick={() => void openExternalUrl(settings.control_url)}
+                                        >
+                                            <ExternalLink className="size-3.5" />
+                                            Open Console
+                                        </Button>
                                         <Button
                                             variant="outline"
                                             size="sm"
@@ -734,6 +676,32 @@ export function SettingsView({ settings, entries, onSettingsUpdated, onConsoleSw
                                                         )}
                                                     </div>
                                                 </div>
+                                            </div>
+                                            <div className="flex flex-wrap items-center gap-1.5">
+                                                <Button
+                                                    variant="outline"
+                                                    size="sm"
+                                                    onClick={() =>
+                                                        void openExternalUrl(
+                                                            `${settings.control_url.replace(/\/$/, '')}/teams/settings`,
+                                                        )
+                                                    }
+                                                >
+                                                    <ExternalLink className="size-3.5" />
+                                                    Team &amp; Workspaces
+                                                </Button>
+                                                <Button
+                                                    variant="outline"
+                                                    size="sm"
+                                                    onClick={() =>
+                                                        void openExternalUrl(
+                                                            `${settings.control_url.replace(/\/$/, '')}/settings/security`,
+                                                        )
+                                                    }
+                                                >
+                                                    <ShieldCheck className="size-3.5" />
+                                                    2FA &amp; Passkeys
+                                                </Button>
                                             </div>
                                         </div>
 
@@ -916,15 +884,19 @@ export function SettingsView({ settings, entries, onSettingsUpdated, onConsoleSw
                                 )}
                             </SectionCard>
 
-                            {/* Unified Local Daemon Diagnostics */}
+                            {/* Background Service Status */}
                             {daemon && (
                                 <SectionCard
                                     icon={<Cpu className="size-[18px]" />}
-                                    title="Unified Local Daemon (telporad)"
-                                    description="Single shared runtime synchronizing tunnels, inspector traffic, and rules across Desktop and CLI."
+                                    title="Background Service"
+                                    description="Keeps tunnels, live traffic, and rules synced between the Desktop app and CLI."
                                     action={
                                         <Badge variant={daemon.connected ? 'success' : 'destructive'}>
-                                            {daemon.connected ? `Connected · ${daemon.mode}` : 'Offline'}
+                                            {daemon.connected
+                                                ? daemon.mode.startsWith('remote') || daemon.mode.startsWith('external')
+                                                    ? 'Running · Shared'
+                                                    : 'Running'
+                                                : 'Stopped'}
                                         </Badge>
                                     }
                                 >
@@ -963,9 +935,9 @@ export function SettingsView({ settings, entries, onSettingsUpdated, onConsoleSw
 
                                         <div className="rounded-xl border border-border/60 bg-background/60 p-3 space-y-2">
                                             {[
-                                                { key: 'sock', label: 'IPC Socket', val: daemon.socket_path },
+                                                { key: 'sock', label: 'Socket Path', val: daemon.socket_path },
                                                 { key: 'cfg', label: 'Config File', val: daemon.config_path },
-                                                { key: 'log', label: 'Daemon Log', val: daemon.log_path },
+                                                { key: 'log', label: 'Log File', val: daemon.log_path },
                                             ].map((item) => (
                                                 <div key={item.key} className="flex items-center justify-between gap-2">
                                                     <div className="min-w-0">
@@ -1090,15 +1062,58 @@ export function SettingsView({ settings, entries, onSettingsUpdated, onConsoleSw
                                     />
                                 </div>
                             </SectionCard>
+
+                            {onToggleDemoMode && (
+                                <SectionCard
+                                    icon={<FlaskConical className="size-[18px] text-amber-500" />}
+                                    title="Demo Mode"
+                                    description="Explore Telpora with sample tunnels, traffic, and cloud data without touching your real account."
+                                    action={
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            {onOpenWizard && (
+                                                <Button
+                                                    variant="outline"
+                                                    size="sm"
+                                                    onClick={() => onOpenWizard('welcome')}
+                                                >
+                                                    <Sparkles className="size-3.5" />
+                                                    Preview Setup Wizard
+                                                </Button>
+                                            )}
+                                            {demoMode && onResetDemoData ? (
+                                                <Button variant="outline" size="sm" onClick={onResetDemoData}>
+                                                    <RotateCcw className="size-3.5" />
+                                                    Reset Demo Data
+                                                </Button>
+                                            ) : (
+                                                <Badge variant={demoMode ? 'warning' : 'secondary'}>
+                                                    {demoMode ? 'Active' : 'Off'}
+                                                </Badge>
+                                            )}
+                                        </div>
+                                    }
+                                >
+                                    <div className="divide-y divide-border/50">
+                                        <ToggleRow
+                                            title="Enable Demo Mode"
+                                            description="Uses sample data only. Your real tunnels, settings, and account stay untouched."
+                                            checked={demoMode}
+                                            onCheckedChange={onToggleDemoMode}
+                                        />
+                                    </div>
+                                </SectionCard>
+                            )}
                         </>
                     )}
+
+                    {section === 'ai' && <AiMcpSettingsPanel />}
 
                     {section === 'cli' && (
                         <>
                             <SectionCard
                                 icon={<Terminal className="size-[18px]" />}
-                                title="Bundled telpora CLI"
-                                description="Link the embedded CLI binary onto PATH so terminal commands share config and tokens."
+                                title="Command Line (CLI)"
+                                description="Install the telpora command in your terminal so CLI and Desktop share sessions and settings."
                                 action={
                                     <Badge
                                         variant={
@@ -1168,7 +1183,7 @@ export function SettingsView({ settings, entries, onSettingsUpdated, onConsoleSw
 
                             <SectionCard
                                 icon={<SlidersHorizontal className="size-[18px]" />}
-                                title="Local Runtime"
+                                title="Local Configuration"
                                 description="Active defaults read from ~/.config/telpora/config.toml."
                             >
                                 <div className="divide-y divide-border/50 text-xs">
@@ -1191,7 +1206,7 @@ export function SettingsView({ settings, entries, onSettingsUpdated, onConsoleSw
                                         </span>
                                     </div>
                                     <div className="flex items-center justify-between py-3 last:pb-0">
-                                        <span className="text-muted-foreground">Ring Buffer Capacity</span>
+                                        <span className="text-muted-foreground">Request History Limit</span>
                                         <span className="font-mono font-medium tabular-nums text-foreground">
                                             {settings.max_logged_requests} requests
                                         </span>
@@ -1204,8 +1219,8 @@ export function SettingsView({ settings, entries, onSettingsUpdated, onConsoleSw
                     {section === 'decoders' && (
                         <SectionCard
                             icon={<Code2 className="size-[18px]" />}
-                            title="Webhook Decoder Studio"
-                            description="Inspect built-in decoders or author, live-test, and hot-reload custom TOML decoders."
+                            title="Webhook Decoders"
+                            description="View built-in webhook parsers or create and test your own TOML decoders."
                             action={
                                 <Button
                                     variant="secondary"
@@ -1395,22 +1410,6 @@ export function SettingsView({ settings, entries, onSettingsUpdated, onConsoleSw
             </div>
 
             {/* Danger Confirmations */}
-            <ConfirmDialog
-                open={confirmSwitchConsole}
-                onOpenChange={setConfirmSwitchConsole}
-                title="Switch Console URL and reset state?"
-                description="Switching the Console URL will immediately stop all active tunnels, sign you out of the current account, and erase cached workspace and cloud state so the new Console starts clean."
-                detail={
-                    <div className="space-y-1 font-mono text-[11px]">
-                        <div className="truncate text-muted-foreground">From: {settings.control_url}</div>
-                        <div className="truncate font-semibold text-foreground">To: {normalizedDraftUrl}</div>
-                    </div>
-                }
-                confirmLabel="Switch & Clear State"
-                busy={busyAction === 'switch-console'}
-                onConfirm={handleConfirmSwitchConsole}
-            />
-
             <ConfirmDialog
                 open={confirmSignOut}
                 onOpenChange={setConfirmSignOut}

@@ -20,6 +20,9 @@ pub fn routes(route: &mut Router) {
     route
         .get("/v1/client/latest", api::client_latest::show)
         .middleware(Throttle::per_minute(120).bucket("api-client-latest"));
+    route
+        .get("/v1/announcements", api::announcements::index)
+        .middleware(Throttle::per_minute(120).bucket("api-announcements"));
 
     route.get("/v1/usage", api::desktop_resources::usage);
     route.get("/v1/tunnels", api::desktop_resources::list_tunnels);

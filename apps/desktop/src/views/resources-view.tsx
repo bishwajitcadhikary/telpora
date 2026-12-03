@@ -1,5 +1,6 @@
 import { Check, Copy, Globe, Key, Loader2, Network, Plus, RefreshCw, Shield, Trash2 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { toast } from 'sonner';
 
 import { Badge } from '@telpora/ui/badge';
 import { Button } from '@telpora/ui/button';
@@ -19,6 +20,8 @@ import { Switch } from '@telpora/ui/switch';
 import { UnderlineTabs } from '@telpora/ui/underline-tabs';
 import { CodeEditor } from '@/components/code-editor';
 import { ConfirmDialog } from '@/components/confirm-dialog';
+import { SearchableSelect, type SearchableSelectOption } from '@/components/searchable-select';
+import { SubdomainMultiSelect } from '@/components/subdomain-multi-select';
 import {
     cloudDomainsCreate,
     cloudDomainsDelete,
@@ -36,9 +39,11 @@ import {
     cloudTokensDelete,
     cloudTokensList,
     copyToClipboard,
+    regionsProbe,
 } from '@/lib/tauri';
+import type { ProbedRegionsPayload } from '@/lib/types';
 
-const DEFAULT_VALID_SCOPES = ['tunnel:http', 'tunnel:tcp', 'inbox:read', 'inbox:replay'];
+const DEFAULT_VALID_SCOPES = ['tunnel:http', 'tunnel:tcp', 'inbox:read', 'inbox:replay', 'mcp:read', 'mcp:write'];
 
 interface SubdomainItem {
     id: number;
@@ -84,10 +89,10 @@ export function ResourcesView() {
     const [domains, setDomains] = useState<DomainItem[]>([]);
     const [ports, setPorts] = useState<TcpPortItem[]>([]);
     const [tokens, setTokens] = useState<TokenItem[]>([]);
+    const [probedRegions, setProbedRegions] = useState<ProbedRegionsPayload | null>(null);
     const [loading, setLoading] = useState(false);
     const [busyKey, setBusyKey] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
-    const [notice, setNotice] = useState<string | null>(null);
 
     // Forms
     const [newSub, setNewSub] = useState('');
@@ -98,7 +103,7 @@ export function ResourcesView() {
     const [tokenName, setTokenName] = useState('');
     const [tokenScopes, setTokenScopes] = useState<string[]>([...DEFAULT_VALID_SCOPES]);
     const [tokenDays, setTokenDays] = useState('90');
-    const [tokenSubs, setTokenSubs] = useState('');
+    const [tokenSubs, setTokenSubs] = useState<string[]>([]);
     const [mintedPlainToken, setMintedPlainToken] = useState<string | null>(null);
     const [copiedToken, setCopiedToken] = useState(false);
 
@@ -109,20 +114,45 @@ export function ResourcesView() {
     // Danger confirmations
     const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
 
+    const regionOptions = useMemo<SearchableSelectOption[]>(() => {
+        const list: SearchableSelectOption[] = [
+            {
+                value: '',
+                label: 'Auto (Lowest Latency)',
+                description: 'Automatically pick the fastest healthy edge region',
+            },
+        ];
+        const regions = probedRegions?.regions ?? [];
+        for (const r of regions) {
+            list.push({
+                value: r.info.id,
+                label: r.info.label || r.info.id,
+                description: r.info.id,
+                badge: r.rtt_ms != null ? `${r.rtt_ms}ms` : undefined,
+                keywords: `${r.info.id} ${r.info.label ?? ''}`,
+            });
+        }
+        return list;
+    }, [probedRegions]);
+
+    const subdomainSuggestions = useMemo(() => subdomains.map((s) => s.subdomain), [subdomains]);
+
     const refresh = useCallback(async () => {
         setLoading(true);
         setError(null);
         try {
-            const [s, d, p, t] = await Promise.all([
+            const [s, d, p, t, r] = await Promise.all([
                 cloudSubdomainsList(),
                 cloudDomainsList(),
                 cloudTcpPortsList(),
                 cloudTokensList(),
+                regionsProbe().catch(() => null),
             ]);
             setSubdomains((s.subdomains as SubdomainItem[]) ?? []);
             setDomains((d.domains as DomainItem[]) ?? []);
             setPorts((p.ports as TcpPortItem[]) ?? []);
             setTokens((t.tokens as TokenItem[]) ?? []);
+            if (r) setProbedRegions(r);
             if (Array.isArray(t.valid_scopes) && t.valid_scopes.length > 0) {
                 setAvailableScopes(t.valid_scopes as string[]);
             }
@@ -144,10 +174,11 @@ export function ResourcesView() {
         try {
             await cloudSubdomainsCreate(newSub.trim());
             setNewSub('');
-            setNotice('Reserved subdomain.');
+            toast.success('Reserved subdomain');
             await refresh();
         } catch (err) {
             setError(String(err));
+            toast.error('Failed to reserve subdomain', { description: String(err) });
         } finally {
             setBusyKey(null);
         }
@@ -157,9 +188,11 @@ export function ResourcesView() {
         setError(null);
         try {
             await cloudSubdomainsToggleInbox(item.id, enabled);
+            toast.success(enabled ? `Webhook Inbox enabled for ${item.subdomain}` : `Webhook Inbox disabled for ${item.subdomain}`);
             await refresh();
         } catch (err) {
             setError(String(err));
+            toast.error('Failed to update Webhook Inbox', { description: String(err) });
         }
     }
 
@@ -170,10 +203,13 @@ export function ResourcesView() {
         try {
             await cloudDomainsCreate(newDomain.trim());
             setNewDomain('');
-            setNotice('Custom domain added. Configure the CNAME/TXT record and click Verify.');
+            toast.success('Custom domain added', {
+                description: 'Configure the CNAME/TXT record and click Verify.',
+            });
             await refresh();
         } catch (err) {
             setError(String(err));
+            toast.error('Failed to add custom domain', { description: String(err) });
         } finally {
             setBusyKey(null);
         }
@@ -184,10 +220,11 @@ export function ResourcesView() {
         setBusyKey(`verify-${id}`);
         try {
             await cloudDomainsVerify(id);
-            setNotice('DNS verification completed.');
+            toast.success('DNS verification completed');
             await refresh();
         } catch (err) {
             setError(String(err));
+            toast.error('DNS verification failed', { description: String(err) });
         } finally {
             setBusyKey(null);
         }
@@ -200,10 +237,11 @@ export function ResourcesView() {
         try {
             await cloudDomainsUpdateErrorPage(editingDomain.id, errorHtml.trim() || null);
             setEditingDomain(null);
-            setNotice('Saved custom 404 error page.');
+            toast.success('Saved custom 404 error page');
             await refresh();
         } catch (err) {
             setError(String(err));
+            toast.error('Failed to save error page', { description: String(err) });
         } finally {
             setBusyKey(null);
         }
@@ -215,10 +253,11 @@ export function ResourcesView() {
         try {
             await cloudTcpPortsAllocate(tcpRegion.trim() || null, tcpLabel.trim() || null);
             setTcpLabel('');
-            setNotice('Allocated static TCP port.');
+            toast.success('Allocated static TCP port');
             await refresh();
         } catch (err) {
             setError(String(err));
+            toast.error('Failed to allocate TCP port', { description: String(err) });
         } finally {
             setBusyKey(null);
         }
@@ -233,14 +272,16 @@ export function ResourcesView() {
                 tokenName.trim(),
                 tokenScopes,
                 tokenDays.trim() ? Number.parseInt(tokenDays, 10) : null,
-                tokenSubs.trim() || null,
+                tokenSubs.length > 0 ? tokenSubs.join(',') : null,
             );
-            setMintedPlainToken(String(res.plain_token ?? ''));
+            setMintedPlainToken(String(res.plain_token ?? res.plain_text_token ?? ''));
             setTokenName('');
-            setTokenSubs('');
+            setTokenSubs([]);
+            toast.success('API token created');
             await refresh();
         } catch (err) {
             setError(String(err));
+            toast.error('Failed to create API token', { description: String(err) });
         } finally {
             setBusyKey(null);
         }
@@ -254,25 +295,26 @@ export function ResourcesView() {
             switch (confirmAction.kind) {
                 case 'subdomain':
                     await cloudSubdomainsDelete(confirmAction.item.id);
-                    setNotice(`Released subdomain "${confirmAction.item.subdomain}".`);
+                    toast.success(`Released subdomain "${confirmAction.item.subdomain}"`);
                     break;
                 case 'domain':
                     await cloudDomainsDelete(confirmAction.item.id);
-                    setNotice(`Deleted custom domain "${confirmAction.item.domain}".`);
+                    toast.success(`Deleted custom domain "${confirmAction.item.domain}"`);
                     break;
                 case 'tcp':
                     await cloudTcpPortsDelete(confirmAction.item.id);
-                    setNotice(`Released TCP port :${confirmAction.item.port}.`);
+                    toast.success(`Released TCP port :${confirmAction.item.port}`);
                     break;
                 case 'token':
                     await cloudTokensDelete(confirmAction.item.id);
-                    setNotice(`Revoked API token "${confirmAction.item.name}".`);
+                    toast.success(`Revoked API token "${confirmAction.item.name}"`);
                     break;
             }
             setConfirmAction(null);
             await refresh();
         } catch (err) {
             setError(String(err));
+            toast.error('Action failed', { description: String(err) });
         } finally {
             setBusyKey(null);
         }
@@ -300,11 +342,6 @@ export function ResourcesView() {
                 }
             />
 
-            {notice && (
-                <div className="mb-5 rounded-2xl bg-success/10 px-4 py-3 text-xs font-medium text-success">
-                    {notice}
-                </div>
-            )}
             {error && (
                 <div className="mb-5 rounded-2xl bg-destructive/12 px-4 py-3 text-xs font-medium text-destructive">
                     {error}
@@ -506,11 +543,14 @@ export function ResourcesView() {
                                 onChange={(e) => setTcpLabel(e.target.value)}
                                 className="min-w-[180px] flex-1"
                             />
-                            <Input
-                                placeholder="Region (optional)"
+                            <SearchableSelect
                                 value={tcpRegion}
-                                onChange={(e) => setTcpRegion(e.target.value)}
-                                className="w-40 font-mono"
+                                onValueChange={setTcpRegion}
+                                options={regionOptions}
+                                placeholder="Auto (Lowest Latency)"
+                                searchPlaceholder="Search regions…"
+                                className="w-56"
+                                aria-label="Select region for TCP port"
                             />
                             <Button
                                 variant="default"
@@ -604,11 +644,12 @@ export function ResourcesView() {
                                     onChange={(e) => setTokenName(e.target.value)}
                                     className="min-w-[180px] flex-1"
                                 />
-                                <Input
-                                    placeholder="Allowed subdomains (optional)"
-                                    value={tokenSubs}
-                                    onChange={(e) => setTokenSubs(e.target.value)}
-                                    className="w-48 font-mono"
+                                <SubdomainMultiSelect
+                                    values={tokenSubs}
+                                    onValuesChange={setTokenSubs}
+                                    suggestions={subdomainSuggestions}
+                                    placeholder="Allowed subdomains (all)"
+                                    className="w-60"
                                 />
                                 <Input
                                     type="number"

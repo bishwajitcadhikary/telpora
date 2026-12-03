@@ -62,7 +62,7 @@ export async function replayModified(draft: ReplayDraft): Promise<TrafficEntry> 
     );
 }
 
-export type ExportFormat = 'curl' | 'httpie' | 'fetch' | 'har' | 'pest' | 'reqwest';
+export type ExportFormat = 'ai' | 'curl' | 'httpie' | 'fetch' | 'har' | 'pest' | 'reqwest';
 
 export async function exportEntry(id: string, format: ExportFormat): Promise<string> {
     const res = await fetch(`/api/entries/${encodeURIComponent(id)}/export?format=${format}`);

@@ -208,7 +208,7 @@ export function App() {
         }
     };
 
-    const handleExport = async (format: 'curl' | 'httpie' | 'fetch' | 'har' | 'pest' | 'reqwest') => {
+    const handleExport = async (format: 'ai' | 'curl' | 'httpie' | 'fetch' | 'har' | 'pest' | 'reqwest') => {
         if (!selected) return;
         try {
             const text = await exportEntry(selected.id, format);
@@ -366,14 +366,14 @@ export function App() {
                                     >
                                         Edit &amp; Replay
                                     </button>
-                                    {(['curl', 'httpie', 'fetch', 'har', 'pest', 'reqwest'] as const).map((fmt) => (
+                                    {(['ai', 'curl', 'httpie', 'fetch', 'har', 'pest', 'reqwest'] as const).map((fmt) => (
                                         <button
                                             key={fmt}
                                             type="button"
                                             onClick={() => void handleExport(fmt)}
                                             class="h-7 rounded border border-border bg-background px-2 font-mono text-[11px] text-muted-foreground hover:text-foreground"
                                         >
-                                            {fmt}
+                                            {fmt === 'ai' ? 'Copy for AI' : fmt}
                                         </button>
                                     ))}
                                 </div>

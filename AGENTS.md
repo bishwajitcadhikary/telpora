@@ -36,3 +36,4 @@ Telpora is a Rust tunneling SaaS platform organized as a clean `apps/` + `crates
    - All tenant resources scope to `workspace_id` with explicit `#[policy]` checks; return `404` (not `403`) on unauthorized cross-tenant access.
    - Annotate secrets/hashes (`password`, `remember_token`, `totp_secret`, `recovery_codes`, `token_hash`, `config_encrypted`) with `#[serde(skip)]`.
    - Never pass API tokens in WebSocket query strings; use `Authorization: Bearer <token>`.
+6. **Brand Assets:** The official Telpora logo files live in `docs/brand/` (see `docs/brand/README.md` for usage rules and colors). Always use those assets for the logo — never redraw or recolor it. The in-app mark is the `TelporaMark` component in `packages/ui/src/components/ui/app-shell.tsx`.

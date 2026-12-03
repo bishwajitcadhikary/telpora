@@ -1,0 +1,22 @@
+id = "anthropic"
+title = "Anthropic"
+badge_color = "#d97757"
+
+[match]
+headers_present = ["anthropic-version"]
+path_prefix = "/v1/messages"
+
+[extract]
+event_label_json_path = "$.model"
+
+[[extract.summary_fields]]
+label = "Model"
+json_path = "$.model"
+
+[[extract.summary_fields]]
+label = "Max Tokens"
+json_path = "$.max_tokens"
+
+[[extract.summary_fields]]
+label = "Stream"
+json_path = "$.stream"

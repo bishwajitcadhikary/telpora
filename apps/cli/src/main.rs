@@ -9,7 +9,7 @@ use clap::{CommandFactory, Parser};
 use telpora_client::tunnel::{EXIT_INVALID, ShareCwdOptions, ShareOptions, ShareTcpOptions};
 use telpora_client::{auth, decoders, inspector, regions, tunnel, updater};
 
-use crate::cli::{Cli, Command, DecodersAction, TokenAction};
+use crate::cli::{AiAction, Cli, Command, DecodersAction, TokenAction};
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -84,8 +84,28 @@ async fn main() -> ExitCode {
             rate_limit,
             max_body,
         } => {
+            let resolved_target = match target.as_deref().map(str::trim) {
+                None | Some("") | Some(".") | Some("./") => {
+                    let cwd = match std::env::current_dir() {
+                        Ok(dir) => dir,
+                        Err(err) => {
+                            eprintln!("error: unable to read current directory: {err}");
+                            return ExitCode::from(1);
+                        }
+                    };
+                    if let Some(detected) = telpora_client::detect::detect_cwd_target(&cwd) {
+                        if !json {
+                            println!("Auto-detected: {}", detected.summary());
+                        }
+                        detected.target_url()
+                    } else {
+                        cwd.display().to_string()
+                    }
+                }
+                Some(explicit) => explicit.to_owned(),
+            };
             let opts = ShareOptions {
-                target,
+                target: resolved_target,
                 subdomain,
                 domain,
                 region,
@@ -211,5 +231,98 @@ async fn main() -> ExitCode {
         },
         Command::Regions => regions::run_regions(control_url).await,
         Command::Update { check } => updater::run_update(control_url, check).await,
+        Command::Mcp {
+            http,
+            read_only,
+            include_secrets,
+        } => {
+            let opts = telpora_client::mcp::McpServerOptions {
+                read_only,
+                include_secrets,
+            };
+            let res = if let Some(addr) = http {
+                telpora_client::mcp::run_http_server(&addr, opts).await
+            } else {
+                telpora_client::mcp::run_stdio_server(opts).await
+            };
+            match res {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("error: {err}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Command::McpExpose {
+            subdomain,
+            region,
+            bearer,
+            command,
+        } => {
+            let opts = telpora_client::mcp::expose::McpExposeOptions {
+                command,
+                subdomain,
+                region,
+                bearer_token: bearer,
+            };
+            match telpora_client::mcp::expose::run_mcp_expose(opts).await {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("error: {err}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Command::Ai { action } => match action {
+            AiAction::Status => {
+                for c in telpora_client::mcp::client_configs::detect_mcp_clients(false) {
+                    let state = if c.installed {
+                        "installed"
+                    } else if c.detected {
+                        "detected"
+                    } else {
+                        "not found"
+                    };
+                    println!("{:<16} {:<10} {}", c.id, state, c.config_path);
+                }
+                ExitCode::SUCCESS
+            }
+            AiAction::InstallMcp { client, read_only } => {
+                match telpora_client::mcp::client_configs::install_mcp_client(&client, read_only) {
+                    Ok(status) => {
+                        println!("Installed Telpora MCP into {} ({})", status.name, status.config_path);
+                        ExitCode::SUCCESS
+                    }
+                    Err(err) => {
+                        eprintln!("error: {err}");
+                        ExitCode::FAILURE
+                    }
+                }
+            }
+            AiAction::UninstallMcp { client } => {
+                match telpora_client::mcp::client_configs::uninstall_mcp_client(&client, false) {
+                    Ok(status) => {
+                        println!("Removed Telpora MCP from {} ({})", status.name, status.config_path);
+                        ExitCode::SUCCESS
+                    }
+                    Err(err) => {
+                        eprintln!("error: {err}");
+                        ExitCode::FAILURE
+                    }
+                }
+            }
+            AiAction::InstallSkill { global } => {
+                match telpora_client::mcp::client_configs::install_agent_skill(global) {
+                    Ok(path) => {
+                        println!("Installed Telpora Agent Skill at {}", path.display());
+                        ExitCode::SUCCESS
+                    }
+                    Err(err) => {
+                        eprintln!("error: {err}");
+                        ExitCode::FAILURE
+                    }
+                }
+            }
+        },
     }
 }

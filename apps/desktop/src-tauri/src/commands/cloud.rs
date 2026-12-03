@@ -18,6 +18,13 @@ pub async fn cloud_usage(state: State<'_, AppState>) -> Result<Value, String> {
 }
 
 #[tauri::command]
+pub async fn cloud_announcements_list(state: State<'_, AppState>) -> Result<Value, String> {
+    let cfg = state.load_config()?;
+    let api = telpora_client::api_client::ControlPlaneApi::new(cfg.control_url, cfg.auth_token);
+    api.list_announcements().await
+}
+
+#[tauri::command]
 pub async fn cloud_tunnels_list(state: State<'_, AppState>) -> Result<Value, String> {
     state.api_client()?.list_tunnels().await
 }

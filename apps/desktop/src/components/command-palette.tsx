@@ -2,10 +2,12 @@ import {
     Activity,
     Bell,
     Copy,
+    FlaskConical,
     FolderUp,
     Globe,
     Inbox,
     Layers,
+    LayoutDashboard,
     PauseCircle,
     Plus,
     Radio,
@@ -13,6 +15,7 @@ import {
     Search,
     Settings,
     Shield,
+    Sparkles,
     Square,
     Zap,
 } from 'lucide-react';
@@ -36,6 +39,9 @@ interface CommandPaletteProps {
     tunnels: ManagedTunnelSnapshot[];
     services: DiscoveredService[];
     entries: TrafficEntry[];
+    demoMode?: boolean;
+    onToggleDemoMode?: (enabled: boolean) => void;
+    onOpenWizard?: () => void;
     onNavigate: (view: WorkbenchViewId) => void;
     onOpenTunnelDetail?: (tunnelId: string) => void;
     onOpenQuickShare: () => void;
@@ -52,6 +58,9 @@ export function CommandPalette({
     tunnels,
     services,
     entries,
+    demoMode = false,
+    onToggleDemoMode,
+    onOpenWizard,
     onNavigate,
     onOpenTunnelDetail,
     onOpenQuickShare,
@@ -90,6 +99,28 @@ export function CommandPalette({
                 run: onShareFolder,
             },
         ];
+
+        if (onToggleDemoMode) {
+            list.push({
+                id: 'toggle-demo-mode',
+                group: 'Actions',
+                label: demoMode ? 'Exit Demo Mode (Switch to Live Runtime)' : 'Enable Demo Mode (Full Sample Data)',
+                detail: demoMode ? 'Return to real background service & tunnels' : 'Explore every screen with sample data',
+                icon: <FlaskConical className="size-3.5 text-amber-500" />,
+                run: () => onToggleDemoMode(!demoMode),
+            });
+        }
+
+        if (onOpenWizard) {
+            list.push({
+                id: 'open-setup-wizard',
+                group: 'Actions',
+                label: 'Open Setup Wizard…',
+                detail: 'Walk through welcome, account connection, and workspace defaults',
+                icon: <Sparkles className="size-3.5 text-primary" />,
+                run: onOpenWizard,
+            });
+        }
 
         const last5xx = entries.find((e) => (e.status ?? 0) >= 500);
         if (last5xx) {
@@ -149,6 +180,7 @@ export function CommandPalette({
         }
 
         const navItems: [WorkbenchViewId, string, React.ReactNode][] = [
+            ['overview', 'Go to Overview', <LayoutDashboard className="size-3.5" />],
             ['tunnels', 'Go to Tunnels & Services', <Radio className="size-3.5" />],
             ['inspector', 'Go to Live Inspector', <Activity className="size-3.5" />],
             ['intercept', 'Go to Breakpoints & Mocks', <PauseCircle className="size-3.5" />],
@@ -157,7 +189,7 @@ export function CommandPalette({
             ['resources', 'Go to Cloud Resources', <Shield className="size-3.5" />],
             ['alerts', 'Go to Alerts & Webhooks', <Bell className="size-3.5" />],
             ['regions', 'Go to Regions & Latency', <Globe className="size-3.5" />],
-            ['settings', 'Go to Settings & Decoder Studio', <Settings className="size-3.5" />],
+            ['settings', 'Go to Settings', <Settings className="size-3.5" />],
         ];
         for (const [view, label, icon] of navItems) {
             list.push({
@@ -170,7 +202,7 @@ export function CommandPalette({
         }
 
         return list;
-    }, [entries, onCopyUrl, onNavigate, onOpenQuickShare, onOpenTunnelDetail, onReplayEntry, onShareFolder, onShareService, onStopAll, services, tunnels]);
+    }, [demoMode, entries, onCopyUrl, onNavigate, onOpenQuickShare, onOpenTunnelDetail, onOpenWizard, onReplayEntry, onShareFolder, onShareService, onStopAll, onToggleDemoMode, services, tunnels]);
 
     const filtered = useMemo(() => {
         const needle = query.trim().toLowerCase();

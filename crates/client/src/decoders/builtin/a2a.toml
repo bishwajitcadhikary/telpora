@@ -1,0 +1,14 @@
+id = "a2a"
+title = "A2A Agent"
+badge_color = "#8b5cf6"
+
+[match]
+path_prefix = "/.well-known/agent.json"
+
+[extract]
+event_label_json_path = "$.method"
+id_json_path = "$.id"
+
+[[extract.summary_fields]]
+label = "Task ID"
+json_path = "$.params.id"

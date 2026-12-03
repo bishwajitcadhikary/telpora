@@ -10,8 +10,9 @@ pub fn export_entry(entry: &TrafficEntry, format: &str) -> Result<(&'static str,
         "har" => Ok(("application/json; charset=utf-8", to_har(entry))),
         "pest" => Ok(("text/plain; charset=utf-8", to_pest_test(entry))),
         "reqwest" => Ok(("text/plain; charset=utf-8", to_rust_reqwest(entry))),
+        "ai" | "ai-markdown" | "markdown" => Ok(("text/markdown; charset=utf-8", to_ai_markdown(entry, false))),
         other => Err(format!(
-            "Unsupported export format `{other}` (expected curl, httpie, fetch, har, pest, or reqwest)"
+            "Unsupported export format `{other}` (expected curl, httpie, fetch, har, pest, reqwest, or ai)"
         )),
     }
 }
@@ -87,6 +88,171 @@ fn full_url(entry: &TrafficEntry) -> String {
         Some(q) => format!("{base}{}?{q}", entry.path),
         None => format!("{base}{}", entry.path),
     }
+}
+
+pub fn is_sensitive_header(name: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "authorization"
+            | "proxy-authorization"
+            | "cookie"
+            | "set-cookie"
+            | "x-api-key"
+            | "x-auth-token"
+            | "x-telpora-daemon-token"
+            | "x-csrf-token"
+            | "x-xsrf-token"
+    ) || lower.contains("secret")
+        || lower.contains("token")
+        || lower.contains("api-key")
+        || lower.contains("password")
+}
+
+pub fn redact_headers(headers: &[(String, String)], include_secrets: bool) -> Vec<(String, String)> {
+    if include_secrets {
+        return headers.to_vec();
+    }
+    headers
+        .iter()
+        .map(|(k, v)| {
+            if is_sensitive_header(k) {
+                (k.clone(), "[REDACTED]".to_owned())
+            } else {
+                (k.clone(), v.clone())
+            }
+        })
+        .collect()
+}
+
+pub fn redact_body_secrets(body: &str, include_secrets: bool) -> String {
+    if include_secrets || body.is_empty() {
+        return body.to_owned();
+    }
+    let mut out = body.to_owned();
+    for prefix in ["tlp_live_", "sk_live_", "sk_test_", "ghp_", "xoxb-", "AIza"] {
+        while let Some(idx) = out.find(prefix) {
+            let tail = &out[idx..];
+            let len = tail
+                .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ',' | '}' | ']' | '&'))
+                .unwrap_or(tail.len());
+            if len <= prefix.len() {
+                break;
+            }
+            out.replace_range(idx..idx + len, "[REDACTED_TOKEN]");
+        }
+    }
+    out
+}
+
+fn format_body_block(body: Option<&str>, skipped: Option<&str>, include_secrets: bool) -> String {
+    if let Some(reason) = skipped {
+        return format!("_(skipped: {reason})_");
+    }
+    let Some(raw) = body.filter(|b| !b.is_empty()) else {
+        return "_(empty)_".to_owned();
+    };
+    let scrubbed = redact_body_secrets(raw, include_secrets);
+    let trimmed = scrubbed.trim();
+    let pretty = serde_json::from_str::<serde_json::Value>(trimmed)
+        .ok()
+        .and_then(|v| serde_json::to_string_pretty(&v).ok())
+        .unwrap_or_else(|| scrubbed.clone());
+    let bounded = if pretty.len() > 8_192 {
+        format!("{}...\n[truncated at 8192 bytes]", &pretty[..8_192])
+    } else {
+        pretty
+    };
+    let lang = if trimmed.starts_with('{') || trimmed.starts_with('[') {
+        "json"
+    } else if trimmed.starts_with('<') {
+        "html"
+    } else {
+        "text"
+    };
+    format!("```{lang}\n{bounded}\n```")
+}
+
+pub fn to_ai_markdown(entry: &TrafficEntry, include_secrets: bool) -> String {
+    let url = full_url(entry);
+    let status = entry
+        .status
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| "pending".to_owned());
+    let duration = entry
+        .duration_ms
+        .map(|d| format!("{d}ms"))
+        .unwrap_or_else(|| "—".to_owned());
+
+    let mut md = String::new();
+    md.push_str(&format!(
+        "# Telpora Traffic Capture: {} {}\n\n",
+        entry.method, entry.path
+    ));
+    md.push_str(&format!("- **Public URL:** `{url}`\n"));
+    md.push_str(&format!("- **Local Target:** `{}`\n", entry.local_target));
+    md.push_str(&format!("- **Tunnel Scope:** `{}`\n", entry.effective_scope()));
+    md.push_str(&format!("- **Status:** `{status}` · **Duration:** `{duration}`\n"));
+    md.push_str(&format!("- **Entry ID:** `{}`\n", entry.id));
+
+    if let Some(ref wh) = entry.webhook {
+        md.push_str(&format!(
+            "- **Decoded Protocol:** `{}`{}",
+            wh.title,
+            wh.event_label
+                .as_deref()
+                .map(|l| format!(" (`{l}`)"))
+                .unwrap_or_default()
+        ));
+        md.push('\n');
+        for (k, v) in &wh.summary {
+            md.push_str(&format!("  - {k}: `{v}`\n"));
+        }
+    }
+
+    md.push_str("\n## Request Headers\n");
+    for (k, v) in redact_headers(&entry.request_headers, include_secrets) {
+        md.push_str(&format!("- `{k}`: `{v}`\n"));
+    }
+
+    md.push_str("\n## Request Body\n");
+    md.push_str(&format_body_block(
+        entry.request_body.as_deref(),
+        entry.request_body_skipped.as_deref(),
+        include_secrets,
+    ));
+
+    md.push_str("\n\n## Response Headers\n");
+    for (k, v) in redact_headers(&entry.response_headers, include_secrets) {
+        md.push_str(&format!("- `{k}`: `{v}`\n"));
+    }
+
+    md.push_str("\n## Response Body\n");
+    md.push_str(&format_body_block(
+        entry.response_body.as_deref(),
+        entry.response_body_skipped.as_deref(),
+        include_secrets,
+    ));
+
+    if !entry.sse_events.is_empty() {
+        md.push_str(&format!(
+            "\n\n## SSE Events ({} total)\n```text\n",
+            entry.sse_events.len()
+        ));
+        for ev in entry.sse_events.iter().take(40) {
+            if let Some(ref name) = ev.event {
+                md.push_str(&format!("event: {name}\n"));
+            }
+            md.push_str(&format!("data: {}\n\n", redact_body_secrets(&ev.data, include_secrets)));
+        }
+        md.push_str("```");
+    }
+
+    md.push_str(&format!(
+        "\n\n---\n_Captured by Telpora. Replay this request via MCP (`traffic_replay` with `id: \"{}\"`)._\n",
+        entry.id
+    ));
+    md
 }
 
 fn shell_escape(raw: &str) -> String {

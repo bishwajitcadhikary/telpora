@@ -15,6 +15,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { QrModal } from '@/components/qr-modal';
 import { Badge } from '@telpora/ui/badge';
 import { Button } from '@telpora/ui/button';
+import { TelporaMark } from '@telpora/ui/app-shell';
 import {
     cloudUsage,
     copyToClipboard,
@@ -183,7 +184,7 @@ export function TrayApp() {
             {/* Tray Header */}
             <div className="flex items-center justify-between px-4 py-3">
                 <div className="flex items-center gap-2.5">
-                    <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full border-2 border-foreground/90" />
+                    <TelporaMark className="h-5 w-9" />
                     <span className="text-sm font-semibold tracking-tight">Telpora</span>
                     <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
                         {regionBadge}

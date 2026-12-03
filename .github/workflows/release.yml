@@ -114,6 +114,7 @@ jobs:
       - name: Publish Standalone CLI Release
         uses: softprops/action-gh-release@v2
         with:
+          prerelease: ${{ contains(github.ref_name, '-') }}
           files: |
             artifacts/telpora-*
             artifacts/SHA256SUMS.txt
@@ -198,7 +199,7 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: "Telpora ${{ github.ref_name }}"
           releaseDraft: false
-          prerelease: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
 
   docker:
     runs-on: ubuntu-latest
@@ -223,7 +224,7 @@ jobs:
           push: true
           tags: |
             ghcr.io/${{ github.repository_owner }}/telpora-console:${{ github.ref_name }}
-            ghcr.io/${{ github.repository_owner }}/telpora-console:latest
+            ${{ contains(github.ref_name, '-') && format('ghcr.io/{0}/telpora-console:alpha', github.repository_owner) || format('ghcr.io/{0}/telpora-console:latest', github.repository_owner) }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -236,6 +237,6 @@ jobs:
           push: true
           tags: |
             ghcr.io/${{ github.repository_owner }}/telpora-edge:${{ github.ref_name }}
-            ghcr.io/${{ github.repository_owner }}/telpora-edge:latest
+            ${{ contains(github.ref_name, '-') && format('ghcr.io/{0}/telpora-edge:alpha', github.repository_owner) || format('ghcr.io/{0}/telpora-edge:latest', github.repository_owner) }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

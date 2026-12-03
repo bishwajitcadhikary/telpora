@@ -12,10 +12,12 @@ import {
     Play,
     RotateCcw,
     Search,
+    Sparkles,
     Trash2,
     X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { toast } from 'sonner';
 
 import { Badge } from '@telpora/ui/badge';
 import { Button } from '@telpora/ui/button';
@@ -31,6 +33,7 @@ import {
 import {
     DropdownMenu,
     DropdownMenuContent,
+    DropdownMenuGroup,
     DropdownMenuItem,
     DropdownMenuLabel,
     DropdownMenuTrigger,
@@ -39,10 +42,12 @@ import { Input } from '@telpora/ui/input';
 import { PageHeader } from '@telpora/ui/page-header';
 import { Popover, PopoverContent, PopoverTrigger } from '@telpora/ui/popover';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@telpora/ui/tabs';
+import { AiStreamViewer } from '@/components/ai-stream-viewer';
 import { AppSelect } from '@/components/app-select';
 import { CodeEditor, detectCodeLanguage } from '@/components/code-editor';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { FilterGroup } from '@/components/filter-group';
+import { HorizontalScrollStrip } from '@/components/horizontal-scroll-strip';
 import {
     HeaderKvEditor,
     type KeyValueRow,
@@ -52,6 +57,7 @@ import {
     rowsToQueryString,
 } from '@/components/header-kv-editor';
 import {
+    aiExplainEntry,
     copyToClipboard,
     inspectorClear,
     inspectorDiff,
@@ -403,7 +409,8 @@ export function InspectorView({
     const [replaying, setReplaying] = useState(false);
     const [clearing, setClearing] = useState(false);
     const [confirmClearOpen, setConfirmClearOpen] = useState(false);
-    const [exportNotice, setExportNotice] = useState<string | null>(null);
+    const [explaining, setExplaining] = useState(false);
+    const [aiExplanation, setAiExplanation] = useState<{ entryId: string; text: string } | null>(null);
 
     // Edit & Replay modal
     const [editOpen, setEditOpen] = useState(false);
@@ -469,19 +476,7 @@ export function InspectorView({
         [scopePills, tunnelFilter],
     );
 
-    const resourceCounts = useMemo(() => {
-        const map = new Map<ResourceMode, number>();
-        for (const e of scopedBaseEntries) {
-            const mode = classifyResourceMode(e);
-            map.set(mode, (map.get(mode) ?? 0) + 1);
-            if (e.webhook && mode !== 'webhook') {
-                map.set('webhook', (map.get('webhook') ?? 0) + 1);
-            }
-        }
-        return map;
-    }, [scopedBaseEntries]);
-
-    const filtered = useMemo(() => {
+    const preResourceEntries = useMemo(() => {
         const needle = q.trim().toLowerCase();
         return scopedBaseEntries.filter((e) => {
             if (methodFilter && e.method.toUpperCase() !== methodFilter) return false;
@@ -494,13 +489,6 @@ export function InspectorView({
                       })
                     : getEntryScopeKey(e) === tunnelFilter || e.tunnel_key === tunnelFilter;
                 if (!matches) return false;
-            }
-            if (resourceMode !== 'all') {
-                if (resourceMode === 'webhook') {
-                    if (!e.webhook) return false;
-                } else if (classifyResourceMode(e) !== resourceMode) {
-                    return false;
-                }
             }
             if (statusFilter) {
                 const st = e.status ?? 0;
@@ -520,15 +508,33 @@ export function InspectorView({
                 (e.response_body?.toLowerCase().includes(needle) ?? false)
             );
         });
-    }, [methodFilter, q, resourceMode, scopedBaseEntries, statusFilter, tunnelFilter, tunnelScope, tunnels]);
+    }, [methodFilter, q, scopedBaseEntries, statusFilter, tunnelFilter, tunnelScope, tunnels]);
+
+    const resourceCounts = useMemo(() => {
+        const map = new Map<ResourceMode, number>();
+        for (const e of preResourceEntries) {
+            const mode = classifyResourceMode(e);
+            map.set(mode, (map.get(mode) ?? 0) + 1);
+            if (e.webhook && mode !== 'webhook') {
+                map.set('webhook', (map.get('webhook') ?? 0) + 1);
+            }
+        }
+        return map;
+    }, [preResourceEntries]);
+
+    const filtered = useMemo(() => {
+        if (resourceMode === 'all') return preResourceEntries;
+        return preResourceEntries.filter((e) => {
+            if (resourceMode === 'webhook') {
+                return Boolean(e.webhook);
+            }
+            return classifyResourceMode(e) === resourceMode;
+        });
+    }, [preResourceEntries, resourceMode]);
 
     const selected = useMemo(
-        () =>
-            filtered.find((e) => e.id === selectedId) ??
-            scopedBaseEntries.find((e) => e.id === selectedId) ??
-            filtered[0] ??
-            null,
-        [filtered, scopedBaseEntries, selectedId],
+        () => filtered.find((e) => e.id === selectedId) ?? filtered[0] ?? null,
+        [filtered, selectedId],
     );
 
     const diffCandidates = useMemo(() => {
@@ -567,6 +573,11 @@ export function InspectorView({
             const created = await inspectorReplay(id);
             setSelectedId(created.id);
             onEntriesChanged();
+            toast.success('Request replayed', {
+                description: `${created.method} ${created.path} → HTTP ${created.status ?? '—'}`,
+            });
+        } catch (err) {
+            toast.error('Replay failed', { description: String(err) });
         } finally {
             setReplaying(false);
         }
@@ -606,6 +617,11 @@ export function InspectorView({
             setEditOpen(false);
             setSelectedId(created.id);
             onEntriesChanged();
+            toast.success('Modified request replayed', {
+                description: `${created.method} ${created.path} → HTTP ${created.status ?? '—'}`,
+            });
+        } catch (err) {
+            toast.error('Modified replay failed', { description: String(err) });
         } finally {
             setReplaying(false);
         }
@@ -613,10 +629,30 @@ export function InspectorView({
 
     async function handleExport(format: string) {
         if (!selected) return;
-        const res = await inspectorExport(selected.id, format);
-        await copyToClipboard(res.body);
-        setExportNotice(`Copied ${format.toUpperCase()} snippet to clipboard`);
-        window.setTimeout(() => setExportNotice(null), 2200);
+        try {
+            const res = await inspectorExport(selected.id, format);
+            await copyToClipboard(res.body);
+            toast.success(
+                format === 'ai'
+                    ? 'Copied AI debug context (secrets redacted)'
+                    : `Copied ${format.toUpperCase()} snippet to clipboard`,
+            );
+        } catch (err) {
+            toast.error('Export failed', { description: String(err) });
+        }
+    }
+
+    async function handleExplainWithAi() {
+        if (!selected) return;
+        setExplaining(true);
+        try {
+            const text = await aiExplainEntry(selected.id);
+            setAiExplanation({ entryId: selected.id, text });
+        } catch (err) {
+            toast.error('AI Explain unavailable', { description: String(err) });
+        } finally {
+            setExplaining(false);
+        }
     }
 
     async function runDiff(rightId: string) {
@@ -662,6 +698,11 @@ export function InspectorView({
             setSelectedId(null);
             setConfirmClearOpen(false);
             onEntriesChanged();
+            toast.success(
+                activeClearLabel ? `Cleared ${activeClearLabel} traffic` : 'Cleared all inspector traffic',
+            );
+        } catch (err) {
+            toast.error('Failed to clear traffic', { description: String(err) });
         } finally {
             setClearing(false);
         }
@@ -708,8 +749,8 @@ export function InspectorView({
             {!embedded && (
                 <PageHeader
                     className="mb-0"
-                    title="Inspector · All Tunnels"
-                    description="Live cross-tunnel HTTP, WebSocket, and SSE stream. Filter by a tunnel below or jump straight into its dedicated workspace."
+                    title="Inspector"
+                    description="Inspect live HTTP, WebSocket, and SSE traffic across all active tunnels."
                     actions={
                         <Button
                             variant="outline"
@@ -747,11 +788,12 @@ export function InspectorView({
             {/* Filter Toolbar: Global Tunnel Scope Pills + Search + Base UI Selects + DevTools Resource Strip */}
             <div className="space-y-2 rounded-2xl bg-card p-3">
                 {!embedded && scopePills.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-2 border-b border-border/50 pb-2">
-                        <span className="text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
+                    <div className="flex min-w-0 items-center gap-2 border-b border-border/50 pb-2">
+                        <span className="shrink-0 text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
                             Scope
                         </span>
                         <FilterGroup
+                            className="flex-1"
                             ariaLabel="Filter traffic by tunnel scope"
                             value={tunnelFilter}
                             onValueChange={setTunnelFilter}
@@ -768,7 +810,7 @@ export function InspectorView({
                             <Button
                                 variant="ghost"
                                 size="sm"
-                                className="ml-auto h-7 gap-1 px-2 text-xs text-primary"
+                                className="h-7 shrink-0 gap-1 px-2 text-xs text-primary"
                                 onClick={() => onOpenTunnelDetail(activeTunnelFilterMatch.tunnelId!)}
                             >
                                 Open {activeTunnelFilterMatch.label} Workspace
@@ -832,15 +874,16 @@ export function InspectorView({
                 </div>
 
                 {/* DevTools-style Grouped Resource Type Bar */}
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex min-w-0 items-center gap-2">
                     <FilterGroup
+                        className="flex-1"
                         ariaLabel="Filter traffic by resource type"
                         value={resourceMode}
                         onValueChange={(id) => setResourceMode(id as ResourceMode)}
                         items={RESOURCE_MODES.map((m) => ({
                             id: m.id,
                             label: m.label,
-                            count: m.id === 'all' ? scopedBaseEntries.length : (resourceCounts.get(m.id) ?? 0),
+                            count: m.id === 'all' ? preResourceEntries.length : (resourceCounts.get(m.id) ?? 0),
                         }))}
                     />
                     {(q || methodFilter || statusFilter || (!tunnelScope && tunnelFilter) || resourceMode !== 'all') && (
@@ -853,19 +896,13 @@ export function InspectorView({
                                 if (!tunnelScope) setTunnelFilter('');
                                 setResourceMode('all');
                             }}
-                            className="ml-auto px-1.5 text-[11px] font-medium text-muted-foreground hover:text-foreground"
+                            className="shrink-0 px-1.5 text-[11px] font-medium text-muted-foreground hover:text-foreground"
                         >
                             Reset
                         </button>
                     )}
                 </div>
             </div>
-
-            {exportNotice && (
-                <div className="flex items-center gap-2 rounded-2xl bg-success/10 px-4 py-2 text-xs font-medium text-success">
-                    <Check className="size-3.5" /> {exportNotice}
-                </div>
-            )}
 
             {/* Split Master-Detail Pane (Responsive at min-width) */}
             <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-12">
@@ -992,8 +1029,8 @@ export function InspectorView({
                     ) : (
                         <>
                             {/* Entry Header & Actions */}
-                            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 px-4 py-3">
-                                <div className="min-w-0 flex-1 basis-[200px]">
+                            <div className="flex flex-col gap-2.5 border-b border-border/60 px-4 py-3">
+                                <div className="min-w-0">
                                     <div className="flex items-center gap-2">
                                         <Badge variant={statusTone(selected.status)} className="shrink-0 font-mono">
                                             {selected.status ?? 'OPEN'}
@@ -1007,10 +1044,11 @@ export function InspectorView({
                                         {selected.public_url} → {selected.local_target}
                                     </p>
                                 </div>
-                                <div className="flex flex-wrap shrink-0 items-center gap-1.5">
+                                <HorizontalScrollStrip ariaLabel="Request actions" className="w-full">
                                     <Button
                                         variant="default"
                                         size="xs"
+                                        className="shrink-0"
                                         disabled={replaying}
                                         onClick={() => void handleReplay(selected.id)}
                                     >
@@ -1021,33 +1059,92 @@ export function InspectorView({
                                         )}
                                         Replay
                                     </Button>
-                                    <Button variant="outline" size="xs" onClick={() => openEditReplay(selected)}>
+                                    <Button
+                                        variant="outline"
+                                        size="xs"
+                                        className="shrink-0"
+                                        onClick={() => openEditReplay(selected)}
+                                    >
                                         <Edit3 className="size-3" /> Edit &amp; Replay
                                     </Button>
                                     <Button
                                         variant="outline"
                                         size="xs"
+                                        className="shrink-0"
                                         disabled={entries.length < 2}
                                         onClick={openDiffModal}
                                     >
                                         <GitCompareArrows className="size-3" /> Diff
                                     </Button>
+                                    <Button
+                                        variant="outline"
+                                        size="xs"
+                                        className="shrink-0"
+                                        onClick={() => void handleExport('ai')}
+                                        title="Copy redacted Markdown debug bundle for AI coding agents"
+                                    >
+                                        <Sparkles className="size-3 text-amber-500" /> Copy for AI
+                                    </Button>
+                                    <Button
+                                        variant={selected.status != null && selected.status >= 400 ? 'secondary' : 'outline'}
+                                        size="xs"
+                                        className="shrink-0"
+                                        disabled={explaining}
+                                        onClick={() => void handleExplainWithAi()}
+                                        title="Explain this request with AI Assistant"
+                                    >
+                                        {explaining ? (
+                                            <Loader2 className="size-3 animate-spin" />
+                                        ) : (
+                                            <Sparkles className="size-3 text-amber-500" />
+                                        )}
+                                        Explain
+                                    </Button>
                                     <DropdownMenu>
-                                        <DropdownMenuTrigger render={<Button variant="outline" size="xs" />}>
+                                        <DropdownMenuTrigger
+                                            render={<Button variant="outline" size="xs" className="shrink-0" />}
+                                        >
                                             <Download className="size-3" /> Export
                                         </DropdownMenuTrigger>
                                         <DropdownMenuContent align="end">
-                                            <DropdownMenuLabel>Copy Request As</DropdownMenuLabel>
-                                            {EXPORT_FORMATS.map((fmt) => (
-                                                <DropdownMenuItem key={fmt.id} onClick={() => void handleExport(fmt.id)}>
-                                                    <Copy className="size-3 text-muted-foreground" />
-                                                    {fmt.label}
-                                                </DropdownMenuItem>
-                                            ))}
+                                            <DropdownMenuGroup>
+                                                <DropdownMenuLabel>Copy Request As</DropdownMenuLabel>
+                                                {EXPORT_FORMATS.map((fmt) => (
+                                                    <DropdownMenuItem
+                                                        key={fmt.id}
+                                                        onClick={() => void handleExport(fmt.id)}
+                                                    >
+                                                        <Copy className="size-3 text-muted-foreground" />
+                                                        {fmt.label}
+                                                    </DropdownMenuItem>
+                                                ))}
+                                            </DropdownMenuGroup>
                                         </DropdownMenuContent>
                                     </DropdownMenu>
-                                </div>
+                                </HorizontalScrollStrip>
                             </div>
+
+                            {/* AI Copilot Explanation Card */}
+                            {aiExplanation && aiExplanation.entryId === selected.id && (
+                                <div className="border-b border-amber-500/25 bg-amber-500/8 px-4 py-3 text-xs">
+                                    <div className="mb-1.5 flex items-center justify-between gap-2">
+                                        <span className="inline-flex items-center gap-1.5 font-semibold text-amber-500">
+                                            <Sparkles className="size-3.5" /> AI Copilot Analysis
+                                        </span>
+                                        <button
+                                            type="button"
+                                            onClick={() => setAiExplanation(null)}
+                                            className="rounded p-0.5 text-muted-foreground hover:text-foreground"
+                                            aria-label="Dismiss AI analysis"
+                                        >
+                                            <X className="size-3.5" />
+                                        </button>
+                                    </div>
+                                    <div className="selectable whitespace-pre-wrap leading-relaxed text-foreground">
+                                        {aiExplanation.text}
+                                    </div>
+                                </div>
+                            )}
 
                             {/* Decoded Webhook Summary Card */}
                             {selected.webhook && (
@@ -1216,24 +1313,10 @@ export function InspectorView({
                                             No SSE events recorded for this entry.
                                         </p>
                                     ) : (
-                                        <div className="divide-y divide-border/60 rounded-xl border border-border/70">
-                                            {selected.sse_events.map((ev, i) => (
-                                                <div key={i} className="space-y-1.5 p-3 font-mono text-[11px]">
-                                                    <div className="flex items-center justify-between text-muted-foreground">
-                                                        <span>event: {ev.event ?? 'message'}</span>
-                                                        <span>{ev.id ? `id: ${ev.id}` : ''}</span>
-                                                    </div>
-                                                    <CodeEditor
-                                                        value={ev.data}
-                                                        language={detectCodeLanguage(null, ev.data)}
-                                                        readOnly
-                                                        minHeight="48px"
-                                                        maxHeight="200px"
-                                                        showToolbar={false}
-                                                    />
-                                                </div>
-                                            ))}
-                                        </div>
+                                        <AiStreamViewer
+                                            events={selected.sse_events}
+                                            startedAtMs={selected.started_at_ms}
+                                        />
                                     )}
                                 </TabsContent>
                             </Tabs>

@@ -1,5 +1,6 @@
-import { ChevronDown, ChevronRight, FolderOpen, Globe, Loader2, Network, Plus, Shield, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, FolderOpen, Globe, Loader2, Network, Plus, Shield, Sparkles, Trash2 } from 'lucide-react';
 import { useState } from 'react';
+import { toast } from 'sonner';
 
 import { Button } from '@telpora/ui/button';
 import {
@@ -227,6 +228,31 @@ export function QuickShareDialog({
                             </div>
 
                             <TabsContent value="http" className="space-y-3">
+                                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-muted/30 px-3 py-2 text-xs">
+                                    <span className="text-muted-foreground">
+                                        Exposing a local Streamable HTTP / SSE MCP server?
+                                    </span>
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="xs"
+                                        onClick={() => {
+                                            const rand = Array.from(crypto.getRandomValues(new Uint8Array(12)))
+                                                .map((b) => b.toString(16).padStart(2, '0'))
+                                                .join('');
+                                            setPreventCors(true);
+                                            setBearerToken(`tlp_mcp_${rand}`);
+                                            setShowPolicies(true);
+                                            if (!name.trim()) setName('local-mcp-server');
+                                            toast.success('Applied MCP Server preset', {
+                                                description: 'Enabled CORS preflight handling and generated a Bearer token.',
+                                            });
+                                        }}
+                                    >
+                                        <Sparkles className="size-3 text-amber-500" />
+                                        Apply MCP Server Preset
+                                    </Button>
+                                </div>
                                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                                     <label className="space-y-1">
                                         <span className="text-[11px] font-medium text-muted-foreground">Local Target</span>

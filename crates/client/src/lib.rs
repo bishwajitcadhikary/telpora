@@ -1,3 +1,4 @@
+pub mod ai_copilot;
 pub mod api_client;
 pub mod auth;
 pub mod cli_installer;
@@ -6,6 +7,7 @@ pub mod daemon;
 pub mod decoders;
 pub mod detect;
 pub mod inspector;
+pub mod mcp;
 pub mod regions;
 pub mod static_server;
 pub mod tunnel;

@@ -17,22 +17,30 @@ import {
     Check,
     ChevronsUpDown,
     Command,
+    Download,
     ExternalLink,
+    FlaskConical,
     FolderOpen,
     Globe,
     Inbox,
     Layers,
+    LayoutDashboard,
     LogIn,
     LogOut,
+    Megaphone,
     Moon,
     PauseCircle,
     Plus,
     Radio,
+    RotateCcw,
     Settings,
     Shield,
     Sun,
+    X,
 } from 'lucide-react';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { toast } from 'sonner';
 
 import { CommandPalette } from '@/components/command-palette';
 import { ConfirmDialog } from '@/components/confirm-dialog';
@@ -40,14 +48,17 @@ import {
     type NotificationAction,
     NotificationBell,
     type NotificationItem,
-    NotificationToastStack,
 } from '@/components/notification-center';
+import { OnboardingWizard, type WizardStepId } from '@/components/onboarding-wizard';
 import { QrModal } from '@/components/qr-modal';
 import { QuickShareDialog, type QuickSharePreset } from '@/components/quick-share-dialog';
+import { SonnerToaster } from '@/components/sonner-toaster';
 import {
+    appCheckUpdate,
     authLogout,
     authWhoami,
     breakpointsPaused,
+    cloudAnnouncementsList,
     cloudTunnelDisconnect,
     cloudTunnelsList,
     copyToClipboard,
@@ -68,6 +79,7 @@ import {
     tunnelsStop,
     tunnelsStopAll,
 } from '@/lib/tauri';
+import { DEMO_MODE_AVAILABLE, isDemoMode, onDemoModeChange, resetDemoData, setDemoMode } from '@/lib/demo-mode';
 import { applyTheme, type ThemeMode, watchSystemTheme } from '@/lib/theme';
 import {
     entryMatchesTunnel,
@@ -77,6 +89,7 @@ import {
 } from '@/lib/tunnel-scope';
 import type {
     AppNotificationPayload,
+    CloudAnnouncement,
     DesktopSettingsResponse,
     DiscoveredService,
     ManagedTunnelSnapshot,
@@ -84,12 +97,14 @@ import type {
     StartStaticFolderRequest,
     TrafficEntry,
     TunnelDetailTab,
+    UpdateCheckResult,
     WorkbenchViewId,
 } from '@/lib/types';
 import { AlertsView } from '@/views/alerts-view';
 import { InboxView } from '@/views/inbox-view';
 import { InspectorView } from '@/views/inspector-view';
 import { InterceptView } from '@/views/intercept-view';
+import { OverviewView } from '@/views/overview-view';
 import { RegionsView } from '@/views/regions-view';
 import { ResourcesView } from '@/views/resources-view';
 import { SettingsView } from '@/views/settings-view';
@@ -98,7 +113,7 @@ import { TunnelDetailView } from '@/views/tunnel-detail-view';
 import { type PendingTunnelStart, TunnelsView } from '@/views/tunnels-view';
 
 const DEFAULT_SETTINGS: DesktopSettingsResponse = {
-    control_url: 'https://telpora.io',
+    control_url: 'https://telpora.qzz.io',
     default_region: 'auto',
     default_domain: 'telpora.test',
     inspector_port: 4040,
@@ -114,6 +129,7 @@ const DEFAULT_SETTINGS: DesktopSettingsResponse = {
         notify_on_inbox_replay: true,
         os_notifications: true,
         theme: 'system',
+        onboarding_completed: true,
         recent_stack_paths: [],
         recent_static_folders: [],
     },
@@ -123,17 +139,54 @@ const DEFAULT_SETTINGS: DesktopSettingsResponse = {
 interface AccountProfile {
     userName: string;
     userEmail: string;
+    emailVerified: boolean;
     workspaceName: string;
     planName: string;
 }
 
+const DISMISSED_ANNOUNCEMENTS_KEY = 'telpora.dismissed_announcements';
+
+function loadDismissedAnnouncementIds(): Set<number> {
+    try {
+        const raw = window.localStorage.getItem(DISMISSED_ANNOUNCEMENTS_KEY);
+        if (!raw) return new Set();
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+            return new Set(parsed.map(Number).filter(Number.isFinite));
+        }
+    } catch {
+        // ignore
+    }
+    return new Set();
+}
+
+type NavTransitionMode = 'fade' | 'forward' | 'back';
+
+const VIEW_TRANSITION_VARIANTS = {
+    enter: (mode: NavTransitionMode) =>
+        mode === 'forward'
+            ? { opacity: 0, x: 14, y: 0 }
+            : mode === 'back'
+              ? { opacity: 0, x: -14, y: 0 }
+              : { opacity: 0, x: 0, y: 6 },
+    center: { opacity: 1, x: 0, y: 0 },
+    exit: (mode: NavTransitionMode) =>
+        mode === 'forward'
+            ? { opacity: 0, x: -10, y: 0 }
+            : mode === 'back'
+              ? { opacity: 0, x: 10, y: 0 }
+              : { opacity: 0, x: 0, y: -4 },
+};
+
 export function WorkbenchApp() {
-    const [history, setHistory] = useState<WorkbenchViewId[]>(['tunnels']);
+    const [history, setHistory] = useState<WorkbenchViewId[]>(['overview']);
     const [historyIdx, setHistoryIdx] = useState(0);
-    const activeView = history[historyIdx] ?? 'tunnels';
+    const [navTransition, setNavTransition] = useState<NavTransitionMode>('fade');
+    const activeView = history[historyIdx] ?? 'overview';
 
     const navigateTo = useCallback(
         (view: WorkbenchViewId) => {
+            setNavTransition(view === 'tunnel-detail' ? 'forward' : 'fade');
             setHistory((prev) => {
                 const cur = prev[historyIdx];
                 if (cur === view) return prev;
@@ -146,16 +199,25 @@ export function WorkbenchApp() {
     );
 
     const goBack = useCallback(() => {
+        setNavTransition('back');
         setHistoryIdx((idx) => Math.max(0, idx - 1));
     }, []);
 
     const goForward = useCallback(() => {
+        setNavTransition('forward');
         setHistoryIdx((idx) => Math.min(history.length - 1, idx + 1));
     }, [history.length]);
 
     const [consoleEpoch, setConsoleEpoch] = useState(0);
+    const [demoMode, setDemoModeState] = useState<boolean>(() => isDemoMode());
     const [settings, setSettings] = useState<DesktopSettingsResponse>(DEFAULT_SETTINGS);
     const [profile, setProfile] = useState<AccountProfile | null>(null);
+    const [announcements, setAnnouncements] = useState<CloudAnnouncement[]>([]);
+    const [dismissedAnnouncementIds, setDismissedAnnouncementIds] = useState<Set<number>>(() =>
+        loadDismissedAnnouncementIds(),
+    );
+    const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+    const [dismissedUpdateBanner, setDismissedUpdateBanner] = useState(false);
     const [localTunnels, setLocalTunnels] = useState<ManagedTunnelSnapshot[]>([]);
     const [cloudTunnels, setCloudTunnels] = useState<ManagedTunnelSnapshot[]>([]);
     const [pendingStarts, setPendingStarts] = useState<PendingTunnelStart[]>([]);
@@ -167,9 +229,8 @@ export function WorkbenchApp() {
     const [tunnelDetailTab, setTunnelDetailTab] = useState<TunnelDetailTab>('inspector');
     const [focusEntryId, setFocusEntryId] = useState<string | null>(null);
 
-    // Rich In-App Actionable Notification Center
+    // Rich In-App Actionable Notification Center (history in Bell + live toasts via Sonner)
     const [notifications, setNotifications] = useState<NotificationItem[]>([]);
-    const toastTimersRef = useRef<Map<string, number>>(new Map());
 
     // Modals & danger confirmations
     const [paletteOpen, setPaletteOpen] = useState(false);
@@ -182,15 +243,9 @@ export function WorkbenchApp() {
     const [signingOut, setSigningOut] = useState(false);
     const [confirmStopAllOpen, setConfirmStopAllOpen] = useState(false);
     const [stoppingAll, setStoppingAll] = useState(false);
-
-    const dismissToast = useCallback((id: string) => {
-        const timer = toastTimersRef.current.get(id);
-        if (timer) {
-            window.clearTimeout(timer);
-            toastTimersRef.current.delete(id);
-        }
-        setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, visibleToast: false } : n)));
-    }, []);
+    const [wizardStep, setWizardStep] = useState<WizardStepId | null>(null);
+    const [wizardDismissable, setWizardDismissable] = useState(false);
+    const bootWizardCheckedRef = useRef(false);
 
     const pushNotification = useCallback(
         (input: {
@@ -201,25 +256,50 @@ export function WorkbenchApp() {
             durationMs?: number;
         }) => {
             const id = `ntf-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+            const severity = input.severity ?? 'info';
             const item: NotificationItem = {
                 id,
-                severity: input.severity ?? 'info',
+                severity,
                 title: input.title,
                 body: input.body,
                 createdAt: Date.now(),
                 read: false,
-                visibleToast: true,
+                visibleToast: false,
                 actions: input.actions,
             };
             setNotifications((prev) => [item, ...prev].slice(0, 40));
 
-            const timeoutMs =
-                input.durationMs ?? (item.severity === 'error' || item.severity === 'warning' ? 9000 : 5500);
-            const timer = window.setTimeout(() => dismissToast(id), timeoutMs);
-            toastTimersRef.current.set(id, timer);
+            const duration =
+                input.durationMs ?? (severity === 'error' || severity === 'warning' ? 8000 : 4500);
+            const primaryAction = input.actions?.[input.actions.length - 1];
+            const secondaryAction = input.actions && input.actions.length > 1 ? input.actions[0] : undefined;
+
+            const opts = {
+                id,
+                description: input.body,
+                duration,
+                action: primaryAction
+                    ? {
+                          label: primaryAction.label,
+                          onClick: () => void primaryAction.run(),
+                      }
+                    : undefined,
+                cancel: secondaryAction
+                    ? {
+                          label: secondaryAction.label,
+                          onClick: () => void secondaryAction.run(),
+                      }
+                    : undefined,
+            };
+
+            if (severity === 'success') toast.success(input.title, opts);
+            else if (severity === 'error') toast.error(input.title, opts);
+            else if (severity === 'warning') toast.warning(input.title, opts);
+            else toast.info(input.title, opts);
+
             return id;
         },
-        [dismissToast],
+        [],
     );
 
     const tunnels = useMemo(() => {
@@ -326,12 +406,13 @@ export function WorkbenchApp() {
         }
         try {
             const w = await authWhoami();
-            const user = w?.user as { name?: string; email?: string } | undefined;
+            const user = w?.user as { name?: string; email?: string; email_verified?: boolean } | undefined;
             const ws = w?.workspace as { name?: string } | undefined;
             const plan = w?.plan as { name?: string } | undefined;
             setProfile({
                 userName: user?.name ?? 'Telpora User',
                 userEmail: user?.email ?? '',
+                emailVerified: user?.email_verified !== false,
                 workspaceName: ws?.name ?? 'Personal Workspace',
                 planName: plan?.name ?? 'Free',
             });
@@ -354,6 +435,13 @@ export function WorkbenchApp() {
             applyTheme(cfg.desktop.theme);
             void refreshProfile(cfg.has_auth_token);
             void refreshCloudTunnels(cfg.has_auth_token);
+            if (!bootWizardCheckedRef.current) {
+                bootWizardCheckedRef.current = true;
+                if (!cfg.has_auth_token) {
+                    setWizardDismissable(false);
+                    setWizardStep(cfg.desktop.onboarding_completed ? 'connect' : 'welcome');
+                }
+            }
         }
         setLocalTunnels(t);
         setServices(s);
@@ -364,7 +452,84 @@ export function WorkbenchApp() {
 
     useEffect(() => {
         void refreshAll();
-    }, [refreshAll]);
+    }, [refreshAll, demoMode]);
+
+    // Fetch active Console announcements & check for client updates quietly
+    useEffect(() => {
+        let cancelled = false;
+        cloudAnnouncementsList()
+            .then((res) => {
+                if (!cancelled && Array.isArray(res?.announcements)) {
+                    setAnnouncements(res.announcements);
+                }
+            })
+            .catch(() => {
+                if (!cancelled) setAnnouncements([]);
+            });
+        appCheckUpdate()
+            .then((res) => {
+                if (!cancelled && res?.latest) {
+                    setUpdateInfo(res);
+                }
+            })
+            .catch(() => {});
+        return () => {
+            cancelled = true;
+        };
+    }, [consoleEpoch, demoMode, settings.control_url, settings.has_auth_token]);
+
+    const dismissAnnouncement = useCallback((id: number) => {
+        setDismissedAnnouncementIds((prev) => {
+            const next = new Set(prev);
+            next.add(id);
+            try {
+                window.localStorage.setItem(DISMISSED_ANNOUNCEMENTS_KEY, JSON.stringify(Array.from(next)));
+            } catch {
+                // ignore
+            }
+            return next;
+        });
+    }, []);
+
+    useEffect(() => {
+        return onDemoModeChange((enabled) => {
+            setDemoModeState(enabled);
+            setSelectedTunnelId(null);
+            setPendingStarts([]);
+            setConsoleEpoch((e) => e + 1);
+            if (activeView === 'tunnel-detail') {
+                navigateTo('tunnels');
+            }
+        });
+    }, [activeView, navigateTo]);
+
+    const handleToggleDemoMode = useCallback(
+        (enabled: boolean) => {
+            setDemoMode(enabled);
+            pushNotification({
+                severity: 'info',
+                title: enabled ? 'Demo Mode enabled' : 'Exited Demo Mode',
+                body: enabled
+                    ? 'Showing isolated sample data across all views. Your real daemon and tunnels are untouched.'
+                    : 'Switched back to live Telpora runtime.',
+                durationMs: 4000,
+            });
+        },
+        [pushNotification],
+    );
+
+    const handleResetDemoData = useCallback(() => {
+        resetDemoData();
+        setSelectedTunnelId(null);
+        setConsoleEpoch((e) => e + 1);
+        void refreshAll();
+        pushNotification({
+            severity: 'success',
+            title: 'Demo data reset',
+            body: 'Restored all demo tunnels, traffic, rules, inbox deliveries, and cloud resources.',
+            durationMs: 3000,
+        });
+    }, [pushNotification, refreshAll]);
 
     useEffect(() => {
         void refreshProfile(settings.has_auth_token);
@@ -401,30 +566,6 @@ export function WorkbenchApp() {
         }
     }, [settings.desktop]);
 
-    const handleConsoleSwitched = useCallback(
-        (fresh: DesktopSettingsResponse) => {
-            setSettings(fresh);
-            setProfile(null);
-            setLocalTunnels([]);
-            setCloudTunnels([]);
-            setPendingStarts([]);
-            setConsoleEpoch((e) => e + 1);
-            pushNotification({
-                severity: 'info',
-                title: 'Console URL switched',
-                body: `Connected target changed to ${fresh.control_url}. Previous session and tunnels were cleared.`,
-                actions: [
-                    {
-                        label: 'Sign in',
-                        variant: 'default',
-                        run: () => navigateTo('settings'),
-                    },
-                ],
-            });
-        },
-        [navigateTo, pushNotification],
-    );
-
     const handleAccountSignOut = useCallback(async () => {
         setSigningOut(true);
         try {
@@ -440,6 +581,8 @@ export function WorkbenchApp() {
             setLocalTunnels([]);
             setConsoleEpoch((e) => e + 1);
             setConfirmSignOutOpen(false);
+            setWizardDismissable(false);
+            setWizardStep('connect');
             pushNotification({ severity: 'info', title: 'Signed out', body: 'Credentials cleared and active tunnels stopped.' });
         } catch (err) {
             pushNotification({ severity: 'error', title: 'Sign out failed', body: String(err) });
@@ -619,7 +762,7 @@ export function WorkbenchApp() {
     }, []);
 
     useEffect(() => {
-        if (!isTauriRuntime()) return;
+        if (!isTauriRuntime() || demoMode) return;
         let cancelled = false;
         const unlisteners: (() => void)[] = [];
 
@@ -749,7 +892,7 @@ export function WorkbenchApp() {
             cancelled = true;
             for (const unlisten of unlisteners) unlisten();
         };
-    }, [handleShareFolder, navigateTo, openTunnelDetail, pushNotification, refreshInspector]);
+    }, [demoMode, handleShareFolder, navigateTo, openTunnelDetail, pushNotification, refreshInspector]);
 
     const displayName = profile?.workspaceName ?? (settings.has_auth_token ? 'Telpora Workspace' : 'Local Runtime');
     const displaySub =
@@ -764,6 +907,13 @@ export function WorkbenchApp() {
     const sections: AppShellNavSection[] = [
         {
             items: [
+                {
+                    id: 'overview',
+                    label: 'Overview',
+                    icon: <LayoutDashboard />,
+                    active: activeView === 'overview',
+                    onSelect: () => navigateTo('overview'),
+                },
                 {
                     id: 'tunnels',
                     label: 'Tunnels',
@@ -855,12 +1005,199 @@ export function WorkbenchApp() {
         },
     ];
 
+    const visibleAnnouncements = useMemo(
+        () =>
+            announcements.filter(
+                (a) => a.block_below_min_version || !dismissedAnnouncementIds.has(a.id),
+            ),
+        [announcements, dismissedAnnouncementIds],
+    );
+
+    const showUpdateBanner = Boolean(
+        updateInfo?.update_available &&
+            updateInfo.latest &&
+            (!dismissedUpdateBanner || updateInfo.latest.block_below_min_version),
+    );
+
+    const hasTopBanners =
+        (DEMO_MODE_AVAILABLE && demoMode) ||
+        visibleAnnouncements.length > 0 ||
+        showUpdateBanner ||
+        Boolean(settings.has_auth_token && profile && !profile.emailVerified);
+
+    if (wizardStep) {
+        return (
+            <>
+                <AnimatePresence mode="wait">
+                    <OnboardingWizard
+                        key={`wizard-${wizardStep}`}
+                        settings={settings}
+                        initialStep={wizardStep}
+                        onCancel={wizardDismissable ? () => setWizardStep(null) : undefined}
+                        onComplete={(updated) => {
+                            setSettings(updated);
+                            applyTheme(updated.desktop.theme);
+                            setWizardStep(null);
+                            setConsoleEpoch((e) => e + 1);
+                            void refreshAll();
+                        }}
+                    />
+                </AnimatePresence>
+                <SonnerToaster isDark={isDark} />
+            </>
+        );
+    }
+
     return (
         <>
             <AppShell
                 desktopTitlebar
                 brandName="Telpora"
-                onBrandClick={() => navigateTo('tunnels')}
+                onBrandClick={() => navigateTo('overview')}
+                topBanner={
+                    hasTopBanners ? (
+                        <div className="flex flex-col">
+                            {DEMO_MODE_AVAILABLE && demoMode && (
+                                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/12 px-4 py-1.5 text-xs text-foreground">
+                                    <div className="flex items-center gap-2">
+                                        <FlaskConical className="size-3.5 shrink-0 text-amber-500" />
+                                        <span className="font-semibold text-amber-500">Demo Mode</span>
+                                        <span className="text-muted-foreground">
+                                            Sample data active — your real tunnels, settings, and account stay untouched.
+                                        </span>
+                                    </div>
+                                    <div className="flex items-center gap-1.5">
+                                        <Button
+                                            variant="ghost"
+                                            size="sm"
+                                            className="h-6 gap-1 px-2 text-[11px]"
+                                            onClick={() => {
+                                                setWizardDismissable(true);
+                                                setWizardStep('welcome');
+                                            }}
+                                        >
+                                            Preview Wizard
+                                        </Button>
+                                        <Button
+                                            variant="ghost"
+                                            size="sm"
+                                            className="h-6 gap-1 px-2 text-[11px]"
+                                            onClick={handleResetDemoData}
+                                        >
+                                            <RotateCcw className="size-3" />
+                                            Reset Data
+                                        </Button>
+                                        <Button
+                                            variant="outline"
+                                            size="sm"
+                                            className="h-6 px-2.5 text-[11px]"
+                                            onClick={() => handleToggleDemoMode(false)}
+                                        >
+                                            Exit Demo
+                                        </Button>
+                                    </div>
+                                </div>
+                            )}
+
+                            {visibleAnnouncements.map((ann) => (
+                                <div
+                                    key={ann.id}
+                                    className={`flex flex-wrap items-center justify-between gap-2 border-b px-4 py-1.5 text-xs ${
+                                        ann.block_below_min_version
+                                            ? 'border-destructive/30 bg-destructive/12 text-foreground'
+                                            : 'border-sky-500/25 bg-sky-500/10 text-foreground'
+                                    }`}
+                                >
+                                    <div className="flex min-w-0 flex-1 items-center gap-2">
+                                        <Megaphone
+                                            className={`size-3.5 shrink-0 ${
+                                                ann.block_below_min_version ? 'text-destructive' : 'text-sky-400'
+                                            }`}
+                                        />
+                                        <span className="shrink-0 font-semibold">{ann.title}</span>
+                                        <span className="truncate text-muted-foreground" title={ann.message}>
+                                            {ann.message}
+                                        </span>
+                                        {ann.min_client_version && (
+                                            <Badge variant="outline" className="shrink-0 font-mono text-[10px]">
+                                                v{ann.min_client_version}+
+                                            </Badge>
+                                        )}
+                                    </div>
+                                    {!ann.block_below_min_version && (
+                                        <button
+                                            type="button"
+                                            aria-label={`Dismiss announcement ${ann.title}`}
+                                            onClick={() => dismissAnnouncement(ann.id)}
+                                            className="rounded-md p-0.5 text-muted-foreground hover:bg-foreground/10 hover:text-foreground"
+                                        >
+                                            <X className="size-3.5" />
+                                        </button>
+                                    )}
+                                </div>
+                            ))}
+
+                            {showUpdateBanner && updateInfo?.latest && (
+                                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-500/25 bg-emerald-500/10 px-4 py-1.5 text-xs text-foreground">
+                                    <div className="flex items-center gap-2">
+                                        <Download className="size-3.5 shrink-0 text-emerald-500" />
+                                        <span className="font-semibold">
+                                            Telpora v{updateInfo.latest.version} available
+                                        </span>
+                                        <span className="text-muted-foreground">
+                                            {updateInfo.latest.block_below_min_version
+                                                ? `Minimum required version is v${updateInfo.latest.min_client_version}. Please upgrade.`
+                                                : `You are running v${updateInfo.current_version}.`}
+                                        </span>
+                                    </div>
+                                    <div className="flex items-center gap-1.5">
+                                        {updateInfo.latest.release_url && (
+                                            <Button
+                                                variant="outline"
+                                                size="sm"
+                                                className="h-6 px-2 text-[11px]"
+                                                onClick={() => void openExternalUrl(updateInfo.latest!.release_url)}
+                                            >
+                                                View Release
+                                            </Button>
+                                        )}
+                                        {!updateInfo.latest.block_below_min_version && (
+                                            <button
+                                                type="button"
+                                                aria-label="Dismiss update banner"
+                                                onClick={() => setDismissedUpdateBanner(true)}
+                                                className="rounded-md p-0.5 text-muted-foreground hover:bg-foreground/10 hover:text-foreground"
+                                            >
+                                                <X className="size-3.5" />
+                                            </button>
+                                        )}
+                                    </div>
+                                </div>
+                            )}
+
+                            {settings.has_auth_token && profile && !profile.emailVerified && (
+                                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/25 bg-amber-500/10 px-4 py-1.5 text-xs text-foreground">
+                                    <span className="text-muted-foreground">
+                                        Verify your email address (<strong>{profile.userEmail}</strong>) to unlock all
+                                        Console features.
+                                    </span>
+                                    <Button
+                                        variant="outline"
+                                        size="sm"
+                                        className="h-6 px-2 text-[11px]"
+                                        onClick={() =>
+                                            void openExternalUrl(
+                                                `${settings.control_url.replace(/\/$/, '')}/verify-email`,
+                                            )
+                                        }
+                                    >
+                                        Verify Email
+                                    </Button>
+                                </div>
+                            )}
+                        </div>
+                    ) : undefined
+                }
                 sections={sections}
                 canGoBack={historyIdx > 0}
                 canGoForward={historyIdx < history.length - 1}
@@ -1026,6 +1363,58 @@ export function WorkbenchApp() {
                     </DropdownMenu>
                 )}
             >
+                <MotionConfig reducedMotion="user">
+                    <AnimatePresence mode="wait" initial={false} custom={navTransition}>
+                        <motion.div
+                            key={activeView === 'tunnel-detail' ? `tunnel-detail:${selectedTunnelId ?? ''}` : activeView}
+                            custom={navTransition}
+                            variants={VIEW_TRANSITION_VARIANTS}
+                            initial="enter"
+                            animate="center"
+                            exit="exit"
+                            transition={{ duration: 0.15, ease: [0.22, 1, 0.36, 1] }}
+                            className="h-full min-h-0"
+                        >
+                            {activeView === 'overview' && (
+                    <OverviewView
+                        key={`overview-${consoleEpoch}`}
+                        tunnels={tunnels}
+                        services={services}
+                        entries={entries}
+                        paused={paused}
+                        settings={settings}
+                        profile={profile}
+                        onNavigate={navigateTo}
+                        onOpenTunnelDetail={(id) => openTunnelDetail(id)}
+                        onInspectEntry={(entryId) => {
+                            setFocusEntryId(entryId);
+                            navigateTo('inspector');
+                        }}
+                        onReplayEntry={(id) => {
+                            void inspectorReplay(id).then((created) => {
+                                setFocusEntryId(created.id);
+                                void refreshInspector();
+                                navigateTo('inspector');
+                                pushNotification({
+                                    severity: 'info',
+                                    title: 'Replayed request',
+                                    body: `${created.method} ${created.path} → HTTP ${created.status ?? '—'}`,
+                                });
+                            });
+                        }}
+                        onOpenQuickShare={() => {
+                            setQuickSharePreset({});
+                            setQuickShareOpen(true);
+                        }}
+                        onShareFolder={() => {
+                            void pickFolderDialog('Select static folder to publish').then((p) => {
+                                if (p) void handleShareFolder(p);
+                            });
+                        }}
+                        onShareService={(svc) => void handleShareService(svc)}
+                        onRefreshAll={() => void refreshAll()}
+                    />
+                )}
                 {activeView === 'tunnels' && (
                     <TunnelsView
                         tunnels={tunnels}
@@ -1111,9 +1500,17 @@ export function WorkbenchApp() {
                     <StacksView
                         recentPaths={settings.desktop.recent_stack_paths}
                         activeTunnels={tunnels}
+                        services={services}
                         onStackStarted={(started) => {
                             setLocalTunnels((prev) => [...prev.filter((t) => t.id !== started.id), started]);
                             notifyTunnelStarted(started);
+                        }}
+                        onRecentPathsChanged={() => {
+                            settingsGet()
+                                .then((cfg) => {
+                                    if (cfg?.desktop) setSettings(cfg);
+                                })
+                                .catch(() => {});
                         }}
                     />
                 )}
@@ -1131,10 +1528,27 @@ export function WorkbenchApp() {
                         key={`settings-${consoleEpoch}`}
                         settings={settings}
                         entries={entries}
+                        demoMode={DEMO_MODE_AVAILABLE && demoMode}
+                        onToggleDemoMode={DEMO_MODE_AVAILABLE ? handleToggleDemoMode : undefined}
+                        onResetDemoData={DEMO_MODE_AVAILABLE ? handleResetDemoData : undefined}
+                        onOpenWizard={(step = 'welcome') => {
+                            setWizardDismissable(true);
+                            setWizardStep(step);
+                        }}
                         onSettingsUpdated={setSettings}
-                        onConsoleSwitched={handleConsoleSwitched}
+                        onSignedOut={() => {
+                            setProfile(null);
+                            setCloudTunnels([]);
+                            setLocalTunnels([]);
+                            setConsoleEpoch((e) => e + 1);
+                            setWizardDismissable(false);
+                            setWizardStep('connect');
+                        }}
                     />
                 )}
+                        </motion.div>
+                    </AnimatePresence>
+                </MotionConfig>
             </AppShell>
 
             <QuickShareDialog
@@ -1161,6 +1575,12 @@ export function WorkbenchApp() {
                 tunnels={tunnels}
                 services={services}
                 entries={entries}
+                demoMode={DEMO_MODE_AVAILABLE && demoMode}
+                onToggleDemoMode={DEMO_MODE_AVAILABLE ? handleToggleDemoMode : undefined}
+                onOpenWizard={() => {
+                    setWizardDismissable(true);
+                    setWizardStep('welcome');
+                }}
                 onNavigate={navigateTo}
                 onOpenTunnelDetail={(id) => openTunnelDetail(id)}
                 onOpenQuickShare={() => {
@@ -1190,7 +1610,7 @@ export function WorkbenchApp() {
 
             <QrModal url={qrUrl} onClose={() => setQrUrl(null)} />
 
-            <NotificationToastStack items={notifications} onDismissToast={dismissToast} />
+            <SonnerToaster isDark={isDark} />
 
             <ConfirmDialog
                 open={confirmSignOutOpen}

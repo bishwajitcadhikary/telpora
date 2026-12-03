@@ -388,6 +388,7 @@ pub fn run() {
             commands::stacks::stack_stop,
             // Cloud Resources & Regions
             commands::cloud::cloud_usage,
+            commands::cloud::cloud_announcements_list,
             commands::cloud::cloud_tunnels_list,
             commands::cloud::cloud_tunnel_disconnect,
             commands::cloud::cloud_subdomains_list,
@@ -416,6 +417,20 @@ pub fn run() {
             commands::cloud::cloud_alerts_test,
             commands::cloud::cloud_alerts_delete,
             commands::cloud::regions_probe,
+            // AI & MCP Ecosystem
+            commands::ai::ai_config_get,
+            commands::ai::ai_config_save,
+            commands::ai::ai_test_connection,
+            commands::ai::ai_mcp_clients_detect,
+            commands::ai::ai_mcp_client_install,
+            commands::ai::ai_mcp_client_uninstall,
+            commands::ai::ai_skill_status,
+            commands::ai::ai_install_skill,
+            commands::ai::ai_uninstall_skill,
+            commands::ai::ai_explain_entry,
+            commands::ai::ai_generate_mock,
+            commands::ai::ai_generate_decoder,
+            commands::ai::ai_generate_stack,
             // Settings, CLI Auto-Installer, Decoder Studio, Updater & Windows
             commands::system::settings_get,
             commands::system::settings_save,

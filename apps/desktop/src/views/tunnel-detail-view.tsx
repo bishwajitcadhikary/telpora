@@ -21,6 +21,7 @@ import {
     Terminal,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { toast } from 'sonner';
 
 import { Badge } from '@telpora/ui/badge';
 import { Button } from '@telpora/ui/button';
@@ -228,13 +229,19 @@ export function TunnelDetailView({
     async function handleCopy(key: string, text: string) {
         await copyToClipboard(text);
         setCopiedKey(key);
+        toast.success('Copied to clipboard', { description: text, duration: 2200 });
         window.setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1600);
     }
 
     async function handleToggleCapture() {
         setTogglingCapture(true);
         try {
-            await onToggleCapturePaused(scopeKey, !capturePaused);
+            const nextPaused = !capturePaused;
+            await onToggleCapturePaused(scopeKey, nextPaused);
+            toast.info(
+                nextPaused ? `Paused capture for ${tunnel.name}` : `Resumed capture for ${tunnel.name}`,
+                { duration: 2500 },
+            );
         } finally {
             setTogglingCapture(false);
         }
@@ -656,6 +663,16 @@ export function TunnelDetailView({
                             {tunnel.last_error && (
                                 <div className="rounded-lg border border-destructive/30 bg-destructive/10 p-3.5 text-xs text-destructive">
                                     <span className="font-semibold">Last Error:</span> {tunnel.last_error}
+                                </div>
+                            )}
+
+                            {tunnel.motd && (
+                                <div className="flex items-start gap-2.5 rounded-lg border border-border bg-card p-3.5 text-xs text-muted-foreground">
+                                    <Info className="mt-0.5 size-4 shrink-0 text-primary" />
+                                    <div>
+                                        <span className="font-semibold text-foreground">Edge Notice:</span>{' '}
+                                        {tunnel.motd}
+                                    </div>
                                 </div>
                             )}
 

@@ -110,7 +110,7 @@ pub enum TunnelManagerEvent {
     },
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct StartHttpTunnelRequest {
     pub name: Option<String>,
     pub target: String,
@@ -151,7 +151,7 @@ pub struct StartHttpTunnelRequest {
     pub max_body: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct StartTcpTunnelRequest {
     pub name: Option<String>,
     pub target: String,
@@ -167,7 +167,7 @@ pub struct StartTcpTunnelRequest {
     pub deny_ips: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct StartStaticFolderRequest {
     pub name: Option<String>,
     pub folder_path: String,

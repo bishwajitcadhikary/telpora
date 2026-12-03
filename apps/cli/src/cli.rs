@@ -81,10 +81,10 @@ pub enum Command {
     },
     /// Generate shell completions (`bash`, `zsh`, `fish`, `powershell`, `elvish`).
     Completion { shell: clap_complete::Shell },
-    /// Share a local HTTP service (e.g. `3000`, `http://127.0.0.1:8000`, `myapp.test`) or static directory/file (`./dist`).
+    /// Share the current project/folder (`telpora share` or `telpora share .`), a local HTTP service (`3000`, `myapp.test`), or a static directory (`./dist`).
     Share {
-        /// Local target URL, host:port, port number, or local directory/file path.
-        target: String,
+        /// Optional local target URL, host:port, port number, or path. Omit or pass `.` to auto-detect Valet/Herd/Docker or share the current directory.
+        target: Option<String>,
         /// Request a specific subdomain.
         #[arg(long)]
         subdomain: Option<String>,
@@ -170,7 +170,8 @@ pub enum Command {
         #[arg(long)]
         max_body: Option<u64>,
     },
-    /// Auto-detect local dev site in the current directory (Laravel Herd/Valet, Docker Compose, Vite HMR) and share it.
+    /// Hidden alias for `telpora share` (auto-detects the current directory).
+    #[command(hide = true)]
     ShareCwd {
         /// Request a specific subdomain.
         #[arg(long)]
@@ -281,6 +282,58 @@ pub enum Command {
         #[arg(long)]
         check: bool,
     },
+    /// Run the local Telpora MCP server for AI coding agents (stdio by default, or Streamable HTTP with --http).
+    Mcp {
+        /// Optional loopback HTTP bind address (e.g. 127.0.0.1:4041) instead of stdio transport.
+        #[arg(long)]
+        http: Option<String>,
+        /// Restrict MCP tools to read-only inspection (disables tunnel start/stop, replay, clear, and rule mutations).
+        #[arg(long)]
+        read_only: bool,
+        /// Include unredacted Authorization/Cookie headers and tokens in MCP responses (disabled by default).
+        #[arg(long)]
+        include_secrets: bool,
+    },
+    /// Expose a local stdio MCP server over HTTPS Streamable HTTP/SSE through Telpora Edge.
+    McpExpose {
+        /// Optional requested subdomain.
+        #[arg(long)]
+        subdomain: Option<String>,
+        /// Optional edge region slug or `auto`.
+        #[arg(long)]
+        region: Option<String>,
+        /// Require Authorization: Bearer <token> at the Telpora edge.
+        #[arg(long)]
+        bearer: Option<String>,
+        /// Command and arguments to spawn the stdio MCP server (pass after `--`).
+        #[arg(last = true, required = true)]
+        command: Vec<String>,
+    },
+    /// Configure AI agent integrations (install MCP configs and agent SKILL.md).
+    Ai {
+        #[command(subcommand)]
+        action: AiAction,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AiAction {
+    /// Detect installed AI coding tools and show Telpora MCP status.
+    Status,
+    /// Install Telpora MCP config into an AI client (`antigravity`, `claude-desktop`, `claude-code`, `cursor`, `windsurf`, `vscode`).
+    InstallMcp {
+        client: String,
+        /// Install in read-only mode (`telpora mcp --read-only`).
+        #[arg(long)]
+        read_only: bool,
+    },
+    /// Remove Telpora MCP config from an AI client.
+    UninstallMcp { client: String },
+    /// Install the Telpora Agent Skill (`SKILL.md`) into `.agents/skills/telpora/` (or global `~/.agents/skills/telpora/`).
+    InstallSkill {
+        #[arg(long)]
+        global: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -369,7 +422,7 @@ mod tests {
                 standalone,
                 ..
             } => {
-                assert_eq!(target, "http://127.0.0.1:3000");
+                assert_eq!(target.as_deref(), Some("http://127.0.0.1:3000"));
                 assert_eq!(subdomain.as_deref(), Some("demo"));
                 assert_eq!(region, "eu");
                 assert!(detach);
@@ -476,7 +529,7 @@ mod tests {
                 max_body,
                 ..
             } => {
-                assert_eq!(target, "./dist");
+                assert_eq!(target.as_deref(), Some("./dist"));
                 assert!(spa);
                 assert_eq!(routes, vec!["/api=http://127.0.0.1:8000"]);
                 assert_eq!(host_header.as_deref(), Some("myapp.local"));
@@ -491,6 +544,18 @@ mod tests {
                 assert_eq!(verify_webhook.as_deref(), Some("stripe:whsec_test"));
                 assert_eq!(rate_limit, Some(60));
                 assert_eq!(max_body, Some(1_048_576));
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_bare_share_without_target_for_cwd_detection() {
+        let cli = Cli::try_parse_from(["telpora", "share", "--subdomain", "myapp"]).unwrap();
+        match cli.command {
+            Command::Share { target, subdomain, .. } => {
+                assert_eq!(target, None);
+                assert_eq!(subdomain.as_deref(), Some("myapp"));
             }
             other => panic!("unexpected command: {other:?}"),
         }

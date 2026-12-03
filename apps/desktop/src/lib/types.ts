@@ -283,6 +283,7 @@ export interface DesktopPreferences {
     notify_on_inbox_replay: boolean;
     os_notifications?: boolean;
     theme: 'system' | 'light' | 'dark';
+    onboarding_completed?: boolean;
     recent_stack_paths: string[];
     recent_static_folders?: SavedStaticFolder[];
 }
@@ -377,6 +378,47 @@ export type DeviceFlowPollState =
     | { status: 'expired' }
     | { status: 'error'; message: string };
 
+export interface AiCopilotConfig {
+    enabled: boolean;
+    provider: 'ollama' | 'lmstudio' | 'openai' | 'anthropic' | 'gemini' | 'openrouter' | string;
+    base_url: string;
+    model: string;
+    has_api_key: boolean;
+    mcp_read_only: boolean;
+    mcp_include_secrets: boolean;
+}
+
+export interface McpClientStatus {
+    id: string;
+    name: string;
+    config_path: string;
+    detected: boolean;
+    installed: boolean;
+    snippet: string;
+}
+
+export interface AgentSkillStatus {
+    installed: boolean;
+    path: string;
+    content: string;
+}
+
+export interface CloudAnnouncement {
+    id: number;
+    title: string;
+    message: string;
+    min_client_version: string | null;
+    block_below_min_version: boolean;
+    starts_at: string | null;
+    ends_at: string | null;
+    created_at: string;
+}
+
+export interface CloudAnnouncementsResponse {
+    announcements: CloudAnnouncement[];
+    default_motd: string | null;
+}
+
 export interface UpdateCheckResult {
     current_version: string;
     latest: {
@@ -390,6 +432,7 @@ export interface UpdateCheckResult {
 }
 
 export type WorkbenchViewId =
+    | 'overview'
     | 'tunnels'
     | 'tunnel-detail'
     | 'inspector'

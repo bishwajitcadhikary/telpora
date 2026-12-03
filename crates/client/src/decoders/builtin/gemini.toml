@@ -1,0 +1,17 @@
+id = "gemini"
+title = "Gemini API"
+badge_color = "#4285f4"
+
+[match]
+path_prefix = "/v1beta/models"
+
+[extract]
+event_label_json_path = "$.model"
+
+[[extract.summary_fields]]
+label = "Temperature"
+json_path = "$.generationConfig.temperature"
+
+[[extract.summary_fields]]
+label = "Max Tokens"
+json_path = "$.generationConfig.maxOutputTokens"

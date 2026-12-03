@@ -54,15 +54,21 @@ export interface AppShellProps {
   contentClassName?: string
 }
 
-function TelporaMark({ className }: { className?: string }) {
+export function TelporaMark({ className }: { className?: string }) {
   return (
-    <span
-      className={cn(
-        "inline-flex size-6 shrink-0 items-center justify-center rounded-full border-[2.5px] border-foreground/90",
-        className
-      )}
+    <svg
+      viewBox="0 12 64 36"
+      className={cn("inline-block h-6 w-11 shrink-0", className)}
+      fill="none"
       aria-hidden="true"
-    />
+    >
+      <path
+        d="M15 36 A17 17 0 0 1 49 36 Z M27.8 27.5 a4.2 4.2 0 1 0 8.4 0 a4.2 4.2 0 1 0 -8.4 0"
+        fill="var(--brand-accent)"
+        fillRule="evenodd"
+      />
+      <rect x="8" y="33.4" width="48" height="7.6" rx="3.8" fill="currentColor" />
+    </svg>
   )
 }
 
@@ -306,7 +312,7 @@ export function AppShell({
       {!desktopTitlebar && (
         <header className="flex h-14 shrink-0 items-center justify-between border-b border-border/50 px-4 md:hidden">
           <span className="flex items-center gap-2.5 text-sm font-semibold text-foreground">
-            {brandIcon ?? <TelporaMark className="size-5" />}
+            {brandIcon ?? <TelporaMark className="h-5 w-9" />}
             {brandName}
           </span>
           <div className="flex items-center gap-1">

@@ -18,6 +18,12 @@ const BUILTIN_DECODERS: &[(&str, &str)] = &[
     // Resend before Clerk so `/webhooks/resend` with Svix headers matches Resend first.
     ("resend.toml", include_str!("builtin/resend.toml")),
     ("clerk.toml", include_str!("builtin/clerk.toml")),
+    // AI & Agent Protocol Decoders
+    ("mcp.toml", include_str!("builtin/mcp.toml")),
+    ("openai.toml", include_str!("builtin/openai.toml")),
+    ("anthropic.toml", include_str!("builtin/anthropic.toml")),
+    ("gemini.toml", include_str!("builtin/gemini.toml")),
+    ("a2a.toml", include_str!("builtin/a2a.toml")),
 ];
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

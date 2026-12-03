@@ -1,5 +1,6 @@
 import { Bell, Loader2, Plus, RefreshCw, Send, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
+import { toast } from 'sonner';
 
 import { Badge } from '@telpora/ui/badge';
 import { Button } from '@telpora/ui/button';
@@ -22,9 +23,35 @@ const ALERT_EVENTS = ['tunnel.disconnected', 'quota.warning_80', 'quota.exceeded
 const CHANNEL_OPTIONS = [
     { value: 'slack', label: 'Slack' },
     { value: 'discord', label: 'Discord' },
-    { value: 'webhook', label: 'Webhook (HMAC)' },
+    { value: 'webhook', label: 'Custom Webhook' },
     { value: 'email', label: 'Email' },
 ];
+
+const CHANNEL_CONNECT_META: Record<
+    string,
+    { label: string; placeholder: string; hint: string }
+> = {
+    slack: {
+        label: 'Slack Incoming Webhook URL',
+        placeholder: 'https://hooks.slack.com/services/T00000/B00000/XXXXXXXX',
+        hint: 'How to connect Slack: Open Slack → Apps → Incoming Webhooks → Add to Slack, choose your channel, and paste the webhook URL here.',
+    },
+    discord: {
+        label: 'Discord Webhook URL',
+        placeholder: 'https://discord.com/api/webhooks/1234567890/abcdefgh…',
+        hint: 'How to connect Discord: Open Discord → Server Settings → Integrations → Webhooks → New Webhook → Copy Webhook URL and paste it here.',
+    },
+    webhook: {
+        label: 'Webhook Endpoint URL',
+        placeholder: 'https://ops.example.com/webhooks/telpora',
+        hint: 'How to connect Custom Webhook: Provide any HTTPS endpoint. Telpora signs every JSON POST with X-Telpora-Signature (HMAC-SHA256) when a signing secret is set.',
+    },
+    email: {
+        label: 'Recipient Email Address',
+        placeholder: 'ops@acme.dev',
+        hint: 'How to connect Email: Enter an inbox or team distribution list (e.g. ops@acme.dev) to receive real-time alert notifications.',
+    },
+};
 
 interface AlertChannelRow {
     id: number;
@@ -47,7 +74,6 @@ export function AlertsView() {
     const [loading, setLoading] = useState(false);
     const [busyKey, setBusyKey] = useState<string | null>(null);
     const [confirmDelete, setConfirmDelete] = useState<AlertChannelRow | null>(null);
-    const [notice, setNotice] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
 
     const refresh = useCallback(async () => {
@@ -93,10 +119,11 @@ export function AlertsView() {
             setName('');
             setDestination('');
             setSecret('');
-            setNotice('Alert channel created.');
+            toast.success('Alert channel created');
             await refresh();
         } catch (err) {
             setError(String(err));
+            toast.error('Failed to create alert channel', { description: String(err) });
         } finally {
             setBusyKey(null);
         }
@@ -107,10 +134,11 @@ export function AlertsView() {
         setBusyKey(`test-${id}`);
         try {
             await cloudAlertsTest(id);
-            setNotice('Sent test alert ping.');
+            toast.success('Sent test alert ping');
             await refresh();
         } catch (err) {
             setError(String(err));
+            toast.error('Test alert failed', { description: String(err) });
         } finally {
             setBusyKey(null);
         }
@@ -121,22 +149,25 @@ export function AlertsView() {
         setBusyKey('delete');
         try {
             await cloudAlertsDelete(confirmDelete.id);
-            setNotice(`Deleted alert channel "${confirmDelete.name}".`);
+            toast.success(`Deleted alert channel "${confirmDelete.name}"`);
             setConfirmDelete(null);
             await refresh();
         } catch (err) {
             setError(String(err));
+            toast.error('Failed to delete alert channel', { description: String(err) });
         } finally {
             setBusyKey(null);
         }
     }
 
+    const channelMeta = CHANNEL_CONNECT_META[channelType] ?? CHANNEL_CONNECT_META.slack;
+
     return (
-        <div className="space-y-5">
+        <div className="flex flex-col gap-5">
             <PageHeader
                 className="mb-0"
                 title="Alerts"
-                description="Real-time email, Slack, Discord, and HMAC-SHA256 webhook alerts on tunnel drops, quota spikes, and DNS failures."
+                description="Get notified via Slack, Discord, Email, or Webhook when tunnels drop, quotas spike, or DNS fails."
                 actions={
                     <Button
                         variant="outline"
@@ -150,7 +181,6 @@ export function AlertsView() {
                 }
             />
 
-            {notice && <div className="rounded-2xl bg-success/10 px-4 py-3 text-xs font-medium text-success">{notice}</div>}
             {error && (
                 <div className="rounded-2xl bg-destructive/12 px-4 py-3 text-xs font-medium text-destructive">
                     {error}
@@ -159,41 +189,93 @@ export function AlertsView() {
 
             <Card>
                 <CardHeader>
-                    <CardTitle>Add Alert Channel</CardTitle>
+                    <div>
+                        <CardTitle>Connect Alert Channel</CardTitle>
+                        <CardDescription>
+                            Choose a provider, paste its webhook URL or email address, and pick the events to subscribe
+                            to.
+                        </CardDescription>
+                    </div>
                 </CardHeader>
-                <CardContent className="space-y-3">
-                    <div className="flex flex-wrap items-center gap-2">
-                        <Input
-                            placeholder="Channel name (e.g. #ops-alerts)"
-                            value={name}
-                            onChange={(e) => setName(e.target.value)}
-                            className="min-w-[160px] flex-1"
-                        />
-                        <AppSelect
-                            value={channelType}
-                            onValueChange={setChannelType}
-                            options={CHANNEL_OPTIONS}
-                            className="w-40"
-                            aria-label="Alert channel type"
-                        />
-                        <Input
-                            placeholder={channelType === 'email' ? 'ops@acme.dev' : 'https://hooks.slack.com/...'}
-                            value={destination}
-                            onChange={(e) => setDestination(e.target.value)}
-                            className="min-w-[200px] flex-[1.5] font-mono"
-                        />
-                        {channelType === 'webhook' && (
+                <CardContent className="space-y-4">
+                    <div className="grid gap-3 sm:grid-cols-12">
+                        <label className="space-y-1 sm:col-span-4">
+                            <span className="text-[11px] font-medium text-muted-foreground">Channel Name</span>
                             <Input
-                                placeholder="HMAC signing secret"
-                                value={secret}
-                                onChange={(e) => setSecret(e.target.value)}
-                                className="w-44 font-mono"
+                                placeholder="e.g. #ops-alerts or DevOps Discord"
+                                value={name}
+                                onChange={(e) => setName(e.target.value)}
                             />
+                        </label>
+                        <div className="space-y-1 sm:col-span-3">
+                            <span className="text-[11px] font-medium text-muted-foreground">Provider</span>
+                            <AppSelect
+                                value={channelType}
+                                onValueChange={setChannelType}
+                                options={CHANNEL_OPTIONS}
+                                className="w-full"
+                                aria-label="Alert channel type"
+                            />
+                        </div>
+                        <label className="space-y-1 sm:col-span-5">
+                            <span className="text-[11px] font-medium text-muted-foreground">
+                                {channelMeta.label}
+                            </span>
+                            <Input
+                                type={channelType === 'email' ? 'email' : 'url'}
+                                placeholder={channelMeta.placeholder}
+                                value={destination}
+                                onChange={(e) => setDestination(e.target.value)}
+                                className="font-mono text-xs"
+                            />
+                        </label>
+                        {channelType === 'webhook' && (
+                            <label className="space-y-1 sm:col-span-6">
+                                <span className="text-[11px] font-medium text-muted-foreground">
+                                    HMAC Signing Secret (optional)
+                                </span>
+                                <Input
+                                    placeholder="whsec_…"
+                                    value={secret}
+                                    onChange={(e) => setSecret(e.target.value)}
+                                    className="font-mono text-xs"
+                                />
+                            </label>
                         )}
+                    </div>
+
+                    <div className="rounded-xl border border-border/60 bg-muted/35 px-3.5 py-2.5 text-[11px] leading-relaxed text-muted-foreground">
+                        {channelMeta.hint}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-0.5">
+                        <div className="space-y-1.5">
+                            <span className="block text-[11px] font-medium text-muted-foreground">Trigger Events</span>
+                            <div className="flex flex-wrap gap-1.5">
+                                {ALERT_EVENTS.map((ev) => {
+                                    const active = events.includes(ev);
+                                    return (
+                                        <button
+                                            key={ev}
+                                            type="button"
+                                            onClick={() => toggleEvent(ev)}
+                                            className={`cursor-pointer rounded-lg border px-2.5 py-1 font-mono text-[11px] ${
+                                                active
+                                                    ? 'border-brand-accent bg-brand-accent/15 text-foreground'
+                                                    : 'border-border bg-card text-muted-foreground'
+                                            }`}
+                                        >
+                                            {ev}
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        </div>
+
                         <Button
                             variant="default"
                             size="default"
-                            disabled={busyKey === 'create' || !name.trim() || !destination.trim()}
+                            disabled={busyKey === 'create' || !name.trim() || !destination.trim() || events.length === 0}
                             onClick={() => void handleCreate()}
                         >
                             {busyKey === 'create' ? (
@@ -201,27 +283,8 @@ export function AlertsView() {
                             ) : (
                                 <Plus className="size-4" />
                             )}
-                            Add Channel
+                            Connect Channel
                         </Button>
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                        {ALERT_EVENTS.map((ev) => {
-                            const active = events.includes(ev);
-                            return (
-                                <button
-                                    key={ev}
-                                    type="button"
-                                    onClick={() => toggleEvent(ev)}
-                                    className={`cursor-pointer rounded-lg border px-2.5 py-1 font-mono text-[11px] ${
-                                        active
-                                            ? 'border-brand-accent bg-brand-accent/15 text-foreground'
-                                            : 'border-border bg-card text-muted-foreground'
-                                    }`}
-                                >
-                                    {ev}
-                                </button>
-                            );
-                        })}
                     </div>
                 </CardContent>
             </Card>

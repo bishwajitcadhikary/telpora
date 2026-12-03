@@ -1,0 +1,22 @@
+id = "mcp"
+title = "MCP"
+badge_color = "#10b981"
+
+[match]
+path_prefix = "/mcp"
+
+[extract]
+event_label_json_path = "$.method"
+id_json_path = "$.id"
+
+[[extract.summary_fields]]
+label = "Tool"
+json_path = "$.params.name"
+
+[[extract.summary_fields]]
+label = "URI"
+json_path = "$.params.uri"
+
+[[extract.summary_fields]]
+label = "Protocol"
+json_path = "$.params.protocolVersion"

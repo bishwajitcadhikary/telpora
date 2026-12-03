@@ -3,7 +3,7 @@ use laravel::http::middleware::Throttle;
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    admin, alert_channels, api_tokens, auth, custom_domain_verifications, custom_domains, dashboard,
+    admin, agent_discovery, alert_channels, api_tokens, auth, custom_domain_verifications, custom_domains, dashboard,
     device_authorizations, health, reserved_subdomains, reserved_tcp_ports, security_settings, teams, tunnels,
     webhook_inbox, welcome,
 };
@@ -13,6 +13,9 @@ pub fn routes(route: &mut Router) {
     route.get("/", welcome::show);
     route.get("/readyz", health::readyz);
     route.get("/metrics", health::metrics);
+    route.get("/llms.txt", agent_discovery::llms_txt);
+    route.get("/llms-full.txt", agent_discovery::llms_txt);
+    route.get("/.well-known/agent.json", agent_discovery::agent_card);
 
     route.middleware(RedirectIfAuthenticated).group(|guest| {
         guest.get("/login", auth::sessions::create);

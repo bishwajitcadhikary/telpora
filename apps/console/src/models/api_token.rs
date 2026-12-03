@@ -4,7 +4,14 @@ use laravel::time::Timestamp;
 
 use crate::models::{User, Workspace, WorkspaceMember};
 
-pub const VALID_SCOPES: &[&str] = &["tunnel:http", "tunnel:tcp", "inbox:read", "inbox:replay"];
+pub const VALID_SCOPES: &[&str] = &[
+    "tunnel:http",
+    "tunnel:tcp",
+    "inbox:read",
+    "inbox:replay",
+    "mcp:read",
+    "mcp:write",
+];
 
 #[model]
 pub struct ApiToken {

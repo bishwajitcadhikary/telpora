@@ -1,5 +1,6 @@
 import { Check, Globe, Loader2, RefreshCw, Sparkles } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
+import { toast } from 'sonner';
 
 import { Badge } from '@telpora/ui/badge';
 import { Button } from '@telpora/ui/button';
@@ -41,8 +42,14 @@ export function RegionsView({ selectedRegion, onRegionChanged }: RegionsViewProp
         try {
             await settingsSave({ default_region: region });
             onRegionChanged(region);
+            toast.success(
+                region === 'auto'
+                    ? 'Default region set to Auto'
+                    : `Default region set to ${region}`,
+            );
         } catch (err) {
             setError(String(err));
+            toast.error('Failed to update default region', { description: String(err) });
         } finally {
             setSavingRegion(null);
         }
@@ -51,11 +58,11 @@ export function RegionsView({ selectedRegion, onRegionChanged }: RegionsViewProp
     const maxRtt = Math.max(100, ...(data?.regions.map((r) => r.rtt_ms ?? 0) ?? [100]));
 
     return (
-        <div className="space-y-5">
+        <div className="flex flex-col gap-5">
             <PageHeader
                 className="mb-0"
                 title="Regions"
-                description="Concurrently probes healthy Telpora edge nodes and lets you pin a region or stay on Auto."
+                description="Concurrently probes healthy Telpora edge nodes so you can choose a default region or stay on Auto."
                 actions={
                     <Button
                         variant="outline"
@@ -75,36 +82,41 @@ export function RegionsView({ selectedRegion, onRegionChanged }: RegionsViewProp
                 </div>
             )}
 
-            <div
-                className={`flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-card px-5 py-4 ${
-                    selectedRegion === 'auto' ? 'ring-1 ring-success-solid/40' : ''
-                }`}
+            <Card
+                className={
+                    selectedRegion === 'auto' ? 'ring-1 ring-success-solid/40' : undefined
+                }
             >
-                <div className="flex min-w-0 items-center gap-3.5">
-                    <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-muted text-success">
-                        <Sparkles className="size-[18px]" />
+                <CardContent className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+                    <div className="flex min-w-0 flex-1 items-center gap-4">
+                        <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted text-success">
+                            <Sparkles className="size-[18px]" />
+                        </div>
+                        <div className="min-w-0 space-y-1">
+                            <p className="text-sm font-semibold leading-snug text-foreground">
+                                Auto (Lowest-Latency Healthy Edge)
+                            </p>
+                            <p className="text-xs leading-relaxed text-muted-foreground">
+                                Automatically selects the fastest reachable region whenever a tunnel starts.
+                            </p>
+                        </div>
                     </div>
-                    <div className="min-w-0">
-                        <p className="text-sm font-semibold text-foreground">Auto (Lowest-Latency Healthy Edge)</p>
-                        <p className="mt-0.5 text-xs text-muted-foreground">
-                            Automatically selects the fastest reachable region whenever a tunnel starts.
-                        </p>
-                    </div>
-                </div>
-                <Button
-                    variant={selectedRegion === 'auto' ? 'default' : 'outline'}
-                    size="sm"
-                    disabled={savingRegion !== null}
-                    onClick={() => void selectRegion('auto')}
-                >
-                    {savingRegion === 'auto' ? (
-                        <Loader2 className="size-3.5 animate-spin" />
-                    ) : (
-                        selectedRegion === 'auto' && <Check className="size-3.5" />
-                    )}
-                    {selectedRegion === 'auto' ? 'Selected' : 'Use Auto'}
-                </Button>
-            </div>
+                    <Button
+                        variant={selectedRegion === 'auto' ? 'default' : 'outline'}
+                        size="sm"
+                        className="shrink-0"
+                        disabled={savingRegion !== null}
+                        onClick={() => void selectRegion('auto')}
+                    >
+                        {savingRegion === 'auto' ? (
+                            <Loader2 className="size-3.5 animate-spin" />
+                        ) : (
+                            selectedRegion === 'auto' && <Check className="size-3.5" />
+                        )}
+                        {selectedRegion === 'auto' ? 'Default' : 'Use Auto'}
+                    </Button>
+                </CardContent>
+            </Card>
 
             <Card>
                 <CardHeader>
@@ -121,13 +133,13 @@ export function RegionsView({ selectedRegion, onRegionChanged }: RegionsViewProp
                         </div>
                     ) : (
                         data.regions.map((item) => {
-                            const pinned = selectedRegion === item.info.id;
+                            const isDefault = selectedRegion === item.info.id;
                             const pct =
                                 item.rtt_ms != null ? Math.min(100, Math.round((item.rtt_ms / maxRtt) * 100)) : 100;
                             return (
                                 <div
                                     key={item.info.id}
-                                    className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5"
+                                    className="flex flex-wrap items-center justify-between gap-4 px-5 py-4"
                                 >
                                     <div className="min-w-0 flex-1 space-y-1.5">
                                         <div className="flex flex-wrap items-center gap-2">
@@ -161,17 +173,18 @@ export function RegionsView({ selectedRegion, onRegionChanged }: RegionsViewProp
                                         </div>
                                     </div>
                                     <Button
-                                        variant={pinned ? 'default' : 'outline'}
+                                        variant={isDefault ? 'default' : 'outline'}
                                         size="sm"
+                                        className="shrink-0"
                                         disabled={savingRegion !== null}
                                         onClick={() => void selectRegion(item.info.id)}
                                     >
                                         {savingRegion === item.info.id ? (
                                             <Loader2 className="size-3.5 animate-spin" />
                                         ) : (
-                                            pinned && <Check className="size-3.5" />
+                                            isDefault && <Check className="size-3.5" />
                                         )}
-                                        {pinned ? 'Pinned' : 'Pin Region'}
+                                        {isDefault ? 'Default' : 'Set Default'}
                                     </Button>
                                 </div>
                             );

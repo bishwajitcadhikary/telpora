@@ -98,6 +98,11 @@ impl ControlPlaneApi {
         self.send_json(reqwest::Method::GET, "/api/v1/usage", None).await
     }
 
+    pub async fn list_announcements(&self) -> Result<Value, String> {
+        self.send_json(reqwest::Method::GET, "/api/v1/announcements", None)
+            .await
+    }
+
     pub async fn list_tunnels(&self) -> Result<Value, String> {
         self.send_json(reqwest::Method::GET, "/api/v1/tunnels", None).await
     }

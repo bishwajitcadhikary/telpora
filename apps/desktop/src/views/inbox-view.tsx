@@ -1,5 +1,6 @@
 import { Inbox, Loader2, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { toast } from 'sonner';
 
 import { Badge } from '@telpora/ui/badge';
 import { Button } from '@telpora/ui/button';
@@ -7,6 +8,7 @@ import { PageHeader } from '@telpora/ui/page-header';
 import { AppSelect } from '@/components/app-select';
 import { CodeEditor, detectCodeLanguage } from '@/components/code-editor';
 import { ConfirmDialog } from '@/components/confirm-dialog';
+import { SearchableSelect } from '@/components/searchable-select';
 import {
     cloudInboxDelete,
     cloudInboxGet,
@@ -74,7 +76,6 @@ export function InboxView({ embedded = false, initialSubdomainName }: InboxViewP
     const [loading, setLoading] = useState(false);
     const [busyAction, setBusyAction] = useState<string | null>(null);
     const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-    const [message, setMessage] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
 
     const subdomainOptions = useMemo(
@@ -132,15 +133,15 @@ export function InboxView({ embedded = false, initialSubdomainName }: InboxViewP
     }
 
     async function handleReplayOne(id: string) {
-        setMessage(null);
         setError(null);
         setBusyAction('replay-one');
         try {
             await cloudInboxReplay(id);
-            setMessage('Replayed delivery through live tunnel.');
+            toast.success('Replayed delivery through live tunnel');
             await refresh();
         } catch (err) {
             setError(String(err));
+            toast.error('Replay failed', { description: String(err) });
         } finally {
             setBusyAction(null);
         }
@@ -149,15 +150,17 @@ export function InboxView({ embedded = false, initialSubdomainName }: InboxViewP
     async function handleReplayAll() {
         const subId = subdomainFilter ? Number(subdomainFilter) : subdomains[0]?.id;
         if (!subId) return;
-        setMessage(null);
         setError(null);
         setBusyAction('replay-all');
         try {
             const res = await cloudInboxReplayAll(subId);
-            setMessage(`Replay All finished: ${JSON.stringify(res.summary ?? res)}`);
+            toast.success('Replay All finished', {
+                description: JSON.stringify(res.summary ?? res),
+            });
             await refresh();
         } catch (err) {
             setError(String(err));
+            toast.error('Replay All failed', { description: String(err) });
         } finally {
             setBusyAction(null);
         }
@@ -173,9 +176,11 @@ export function InboxView({ embedded = false, initialSubdomainName }: InboxViewP
                 setDetail(null);
             }
             setConfirmDeleteId(null);
+            toast.success('Deleted queued webhook delivery');
             await refresh();
         } catch (err) {
             setError(String(err));
+            toast.error('Delete failed', { description: String(err) });
         } finally {
             setBusyAction(null);
         }
@@ -200,12 +205,13 @@ export function InboxView({ embedded = false, initialSubdomainName }: InboxViewP
                             : 'Offline webhooks captured by Telpora Edge.'}
                     </p>
                     <div className="flex flex-wrap items-center gap-2">
-                        <AppSelect
+                        <SearchableSelect
                             size="sm"
                             value={subdomainFilter}
                             onValueChange={setSubdomainFilter}
                             options={subdomainOptions}
-                            className="w-40"
+                            searchPlaceholder="Search subdomains…"
+                            className="w-44"
                             aria-label="Filter by subdomain"
                         />
                         <AppSelect
@@ -246,11 +252,12 @@ export function InboxView({ embedded = false, initialSubdomainName }: InboxViewP
                     description="Webhooks captured by Telpora Edge while your machine was asleep or offline."
                     actions={
                         <>
-                            <AppSelect
+                            <SearchableSelect
                                 value={subdomainFilter}
                                 onValueChange={setSubdomainFilter}
                                 options={subdomainOptions}
-                                className="w-40"
+                                searchPlaceholder="Search subdomains…"
+                                className="w-48"
                                 aria-label="Filter by subdomain"
                             />
                             <AppSelect
@@ -286,9 +293,6 @@ export function InboxView({ embedded = false, initialSubdomainName }: InboxViewP
                 />
             )}
 
-            {message && (
-                <div className="rounded-2xl bg-success/10 px-4 py-2.5 text-xs font-medium text-success">{message}</div>
-            )}
             {error && (
                 <div className="rounded-2xl bg-destructive/12 px-4 py-2.5 text-xs font-medium text-destructive">
                     {error}

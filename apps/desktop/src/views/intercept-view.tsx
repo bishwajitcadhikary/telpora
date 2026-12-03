@@ -10,10 +10,12 @@ import {
     Plus,
     Send,
     ShieldAlert,
+    Sparkles,
     Trash2,
     Wrench,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { toast } from 'sonner';
 
 import { Badge } from '@telpora/ui/badge';
 import { Button } from '@telpora/ui/button';
@@ -36,6 +38,7 @@ import {
     rowsToQueryString,
 } from '@/components/header-kv-editor';
 import {
+    aiGenerateMock,
     breakpointsDelete,
     breakpointsList,
     breakpointsPaused,
@@ -153,6 +156,7 @@ export function InterceptView({
     ]);
     const [mBody, setMBody] = useState('{\n  "mocked": true,\n  "source": "telpora-desktop"\n}');
     const [mBodyLang, setMBodyLang] = useState<CodeLanguage>('json');
+    const [aiMockPrompt, setAiMockPrompt] = useState('');
 
     // Confirmation modals
     const [confirmAbortOpen, setConfirmAbortOpen] = useState(false);
@@ -284,6 +288,7 @@ export function InterceptView({
             });
             setBpName('');
             await loadAll();
+            toast.success('Breakpoint rule added', { description: `${bpMethod} ${bpPath.trim()}` });
         } finally {
             setBusyAction(null);
         }
@@ -292,6 +297,7 @@ export function InterceptView({
     async function handleToggleBreakpoint(rule: BreakpointRule, enabled: boolean) {
         await breakpointsUpsert({ ...rule, enabled });
         await loadAll();
+        toast.info(enabled ? `Enabled "${rule.name}"` : `Disabled "${rule.name}"`, { duration: 2200 });
     }
 
     async function handleConfirmDeleteBreakpoint() {
@@ -299,8 +305,10 @@ export function InterceptView({
         setBusyAction('del-bp');
         try {
             await breakpointsDelete(confirmDeleteBp.id);
+            const name = confirmDeleteBp.name;
             setConfirmDeleteBp(null);
             await loadAll();
+            toast.success(`Deleted breakpoint "${name}"`);
         } finally {
             setBusyAction(null);
         }
@@ -320,6 +328,7 @@ export function InterceptView({
                 body: editBody,
             });
             await loadAll();
+            toast.success('Forwarded mutated request to localhost');
         } finally {
             setBusyAction(null);
         }
@@ -337,6 +346,7 @@ export function InterceptView({
                 body: mockBody,
             });
             await loadAll();
+            toast.success(`Returned synthetic HTTP ${mockStatus}`);
         } finally {
             setBusyAction(null);
         }
@@ -353,6 +363,7 @@ export function InterceptView({
             });
             setConfirmAbortOpen(false);
             await loadAll();
+            toast.warning('Aborted paused request with HTTP 502');
         } finally {
             setBusyAction(null);
         }
@@ -385,6 +396,29 @@ export function InterceptView({
         setMBodyLang(detectCodeLanguage(ct, rule.body));
     }
 
+    async function handleGenerateMockWithAi() {
+        if (!aiMockPrompt.trim()) return;
+        setBusyAction('ai-mock');
+        try {
+            const generated = await aiGenerateMock(aiMockPrompt.trim(), tunnelScope?.scopeKey ?? null);
+            setMName(generated.name);
+            setMMethod(generated.method ?? 'ANY');
+            setMPath(generated.path_pattern);
+            setMStatus(String(generated.status));
+            setMDelay(String(generated.delay_ms));
+            setMHeaderRows(pairsToRows(generated.headers));
+            setMBody(generated.body);
+            setAiMockPrompt('');
+            toast.success('AI generated mock rule draft', {
+                description: 'Review the fields below and click Add Mock Rule to save.',
+            });
+        } catch (err) {
+            toast.error('AI mock generation failed', { description: String(err) });
+        } finally {
+            setBusyAction(null);
+        }
+    }
+
     async function handleSaveMock() {
         if (!mPath.trim()) return;
         setBusyAction('save-mock');
@@ -405,8 +439,10 @@ export function InterceptView({
                 body: mBody,
                 delay_ms: Number.parseInt(mDelay, 10) || 0,
             });
+            const wasEditing = Boolean(editingMockId);
             resetMockForm();
             await loadAll();
+            toast.success(wasEditing ? 'Mock rule updated' : 'Mock rule added');
         } finally {
             setBusyAction(null);
         }
@@ -415,16 +451,19 @@ export function InterceptView({
     async function handleToggleMock(rule: MockRule, enabled: boolean) {
         await mocksUpsert({ ...rule, enabled });
         await loadAll();
+        toast.info(enabled ? `Enabled mock "${rule.name}"` : `Disabled mock "${rule.name}"`, { duration: 2200 });
     }
 
     async function handleConfirmDeleteMock() {
         if (!confirmDeleteMock) return;
         setBusyAction('del-mock');
         try {
+            const name = confirmDeleteMock.name;
             await mocksDelete(confirmDeleteMock.id);
             if (editingMockId === confirmDeleteMock.id) resetMockForm();
             setConfirmDeleteMock(null);
             await loadAll();
+            toast.success(`Deleted mock rule "${name}"`);
         } finally {
             setBusyAction(null);
         }
@@ -445,8 +484,8 @@ export function InterceptView({
         <div className={embedded ? 'h-full overflow-y-auto py-1 pr-1' : undefined}>
             {!embedded && (
                 <PageHeader
-                    title="Intercept · All Tunnels"
-                    description="Manage live breakpoints and local mock rules globally or scoped to individual tunnels. Tunnel-scoped rules take priority over global rules."
+                    title="Intercept"
+                    description="Pause live requests with breakpoints or return custom mock responses locally."
                 />
             )}
 
@@ -893,6 +932,34 @@ export function InterceptView({
                             </div>
                         </CardHeader>
                         <CardContent className="space-y-3.5">
+                            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border/70 bg-muted/25 p-2">
+                                <Sparkles className="ml-1 size-3.5 shrink-0 text-amber-500" />
+                                <Input
+                                    value={aiMockPrompt}
+                                    onChange={(e) => setAiMockPrompt(e.target.value)}
+                                    onKeyDown={(e) => {
+                                        if (e.key === 'Enter' && aiMockPrompt.trim()) {
+                                            e.preventDefault();
+                                            void handleGenerateMockWithAi();
+                                        }
+                                    }}
+                                    placeholder="Describe a mock with AI (e.g. 'Return 429 rate limit with Retry-After 30 on POST /api/orders/*')…"
+                                    className="h-8 min-w-[200px] flex-1 border-0 bg-transparent text-xs shadow-none focus-visible:ring-0"
+                                />
+                                <Button
+                                    variant="secondary"
+                                    size="sm"
+                                    disabled={busyAction === 'ai-mock' || !aiMockPrompt.trim()}
+                                    onClick={() => void handleGenerateMockWithAi()}
+                                >
+                                    {busyAction === 'ai-mock' ? (
+                                        <Loader2 className="size-3.5 animate-spin" />
+                                    ) : (
+                                        <Sparkles className="size-3.5 text-amber-500" />
+                                    )}
+                                    Generate
+                                </Button>
+                            </div>
                             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-12">
                                 <Input
                                     placeholder="Mock name"
