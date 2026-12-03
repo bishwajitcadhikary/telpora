@@ -10,7 +10,33 @@ permissions:
   packages: write
 
 jobs:
+  # Build the embedded Preact Local Inspector ONCE on cheap ubuntu-latest
+  # instead of installing Node & rebuilding it 9 times across macOS/Windows/Linux.
+  build-inspector:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/inspector/package-lock.json
+
+      - name: Build embedded Preact Local Inspector
+        working-directory: apps/inspector
+        run: |
+          npm ci
+          npm run build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inspector-dist
+          path: apps/inspector/dist
+          retention-days: 1
+
   build:
+    needs: build-inspector
     strategy:
       fail-fast: false
       matrix:
@@ -45,19 +71,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
+      - name: Download prebuilt Local Inspector
+        uses: actions/download-artifact@v4
         with:
-          node-version: 22
-
-      - name: Build embedded Preact Local Inspector
-        working-directory: apps/inspector
-        run: |
-          npm ci
-          npm run build
+          name: inspector-dist
+          path: apps/inspector/dist
 
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: "cli-${{ matrix.target }}"
 
       - name: Install Zig for static Linux musl cross builds
         if: matrix.use_zigbuild == true
@@ -101,6 +127,7 @@ jobs:
             telpora-${{ matrix.target }}.tar.gz
             telpora-${{ matrix.target }}.zip
             ${{ matrix.asset_name }}
+          retention-days: 1
 
   publish:
     needs: build
@@ -108,6 +135,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
+          pattern: release-*
           path: artifacts
           merge-multiple: true
 
@@ -124,31 +152,53 @@ jobs:
             artifacts/SHA256SUMS.txt
 
   build-desktop:
-    needs: publish
+    needs: [build-inspector, publish]
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: macos-14
             target: aarch64-apple-darwin
+            cli_artifact: release-aarch64-apple-darwin
+            cli_asset: telpora-macos-aarch64
           - os: macos-14
             target: x86_64-apple-darwin
+            cli_artifact: release-x86_64-apple-darwin
+            cli_asset: telpora-macos-x86_64
           - os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
+            cli_artifact: ""
+            cli_asset: ""
           - os: windows-latest
             target: x86_64-pc-windows-msvc
+            cli_artifact: release-x86_64-pc-windows-msvc
+            cli_asset: telpora-windows-x86_64.exe
 
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
+      - name: Download prebuilt Local Inspector
+        uses: actions/download-artifact@v4
+        with:
+          name: inspector-dist
+          path: apps/inspector/dist
+
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            packages/ui/package-lock.json
+            apps/desktop/package-lock.json
 
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: "desktop-${{ matrix.target }}"
 
       - name: Install Linux Tauri dependencies
         if: runner.os == 'Linux'
@@ -160,29 +210,37 @@ jobs:
         working-directory: packages/ui
         run: npm ci
 
-      - name: Build embedded Preact Local Inspector
-        working-directory: apps/inspector
-        run: |
-          npm ci
-          npm run build
-
       - name: Install Desktop frontend dependencies
         working-directory: apps/desktop
         run: npm ci
 
-      - name: Build bundled telpora CLI sidecar (Unix)
-        if: runner.os != 'Windows'
-        env:
-          TARGET_TRIPLE: ${{ matrix.target }}
-        run: ./scripts/build-sidecar.sh release
+      # Reuse already-compiled CLI sidecar from the `build` job on macOS & Windows (huge time & cost savings)
+      - name: Download prebuilt CLI sidecar (macOS & Windows)
+        if: matrix.cli_artifact != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.cli_artifact }}
+          path: prebuilt-cli
 
-      - name: Build bundled telpora CLI sidecar (Windows)
+      - name: Stage prebuilt CLI sidecar (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p apps/desktop/src-tauri/binaries
+          cp "prebuilt-cli/${{ matrix.cli_asset }}" "apps/desktop/src-tauri/binaries/telpora-${{ matrix.target }}"
+          chmod +x "apps/desktop/src-tauri/binaries/telpora-${{ matrix.target }}"
+
+      - name: Stage prebuilt CLI sidecar (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          cargo build --release -p telpora-cli --target ${{ matrix.target }}
           New-Item -ItemType Directory -Force -Path apps/desktop/src-tauri/binaries | Out-Null
-          Copy-Item target/${{ matrix.target }}/release/telpora.exe apps/desktop/src-tauri/binaries/telpora-${{ matrix.target }}.exe
+          Copy-Item "prebuilt-cli/${{ matrix.cli_asset }}" "apps/desktop/src-tauri/binaries/telpora-${{ matrix.target }}.exe"
+
+      - name: Build bundled telpora CLI sidecar (Linux gnu)
+        if: runner.os == 'Linux'
+        env:
+          TARGET_TRIPLE: ${{ matrix.target }}
+        run: ./scripts/build-sidecar.sh release
 
       - name: Build and attach Tauri v2 Desktop installers
         uses: tauri-apps/tauri-action@v0
@@ -229,8 +287,8 @@ jobs:
           tags: |
             ghcr.io/${{ github.repository_owner }}/telpora-console:${{ github.ref_name }}
             ${{ contains(github.ref_name, '-') && format('ghcr.io/{0}/telpora-console:alpha', github.repository_owner) || format('ghcr.io/{0}/telpora-console:latest', github.repository_owner) }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=console
+          cache-to: type=gha,scope=console,mode=max
 
       - name: Build and push multi-arch telpora-edge image
         uses: docker/build-push-action@v6
@@ -242,5 +300,5 @@ jobs:
           tags: |
             ghcr.io/${{ github.repository_owner }}/telpora-edge:${{ github.ref_name }}
             ${{ contains(github.ref_name, '-') && format('ghcr.io/{0}/telpora-edge:alpha', github.repository_owner) || format('ghcr.io/{0}/telpora-edge:latest', github.repository_owner) }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=edge
+          cache-to: type=gha,scope=edge,mode=max
