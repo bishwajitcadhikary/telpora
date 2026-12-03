@@ -147,50 +147,79 @@ fn scan_herd_and_valet_sites(extra_dirs: &[PathBuf]) -> Vec<DiscoveredService> {
     }
 
     if let Some(home) = dirs::home_dir() {
-        let candidates = [
-            home.join("Library/Application Support/Herd/config/valet/Sites"),
-            home.join(".config/herd/config/valet/Sites"),
-            home.join(".config/valet/Sites"),
-            home.join(".valet/Sites"),
+        let valet_roots = [
+            home.join("Library/Application Support/Herd/config/valet"),
+            home.join(".config/herd/config/valet"),
+            home.join(".config/valet"),
+            home.join(".valet"),
         ];
-        for sites_dir in candidates {
-            let Ok(entries) = std::fs::read_dir(&sites_dir) else {
+
+        for root in valet_roots {
+            if !root.is_dir() {
                 continue;
-            };
-            let tld = sites_dir
-                .parent()
-                .map(|p| herd::read_valet_tld(&p.join("config.json")))
-                .unwrap_or_else(|| "test".to_owned());
-            for entry in entries.flatten().take(24) {
-                let name = entry.file_name().to_string_lossy().to_string();
-                if name.starts_with('.') {
+            }
+            let config_path = root.join("config.json");
+            let certs_dir = root.join("Certificates");
+            let sites_dir = root.join("Sites");
+
+            let (tld, mut scan_dirs) = herd::read_valet_config(&config_path)
+                .unwrap_or_else(|| (herd::read_valet_tld(&config_path), Vec::new()));
+
+            // Always include the linked `Sites/` directory first so linked sites take priority.
+            if sites_dir.is_dir() && !scan_dirs.iter().any(|p| p == &sites_dir) {
+                scan_dirs.insert(0, sites_dir.clone());
+            }
+
+            let canonical_sites = std::fs::canonicalize(&sites_dir).unwrap_or_else(|_| sites_dir.clone());
+            let mut visited_dirs = HashSet::new();
+
+            for dir in scan_dirs {
+                let canonical_dir = std::fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
+                if !visited_dirs.insert(canonical_dir.clone()) {
                     continue;
                 }
-                let host = format!("{name}.{tld}");
-                if seen_hosts.insert(host.clone()) {
-                    let has_tls_cert = sites_dir
-                        .parent()
-                        .map(|parent| parent.join("Certificates").join(format!("{host}.crt")).exists())
-                        .unwrap_or(false);
+                let is_linked_dir = canonical_dir == canonical_sites;
+                let Ok(entries) = std::fs::read_dir(&dir) else {
+                    continue;
+                };
+
+                for entry in entries.flatten() {
+                    let name = entry.file_name().to_string_lossy().to_string();
+                    if name.starts_with('.') {
+                        continue;
+                    }
+                    // Parked paths contain project folders (or symlinks to folders); skip plain files.
+                    let entry_path = entry.path();
+                    if !is_linked_dir && !entry_path.is_dir() {
+                        continue;
+                    }
+
+                    let site_slug = name.to_ascii_lowercase();
+                    let host = format!("{site_slug}.{tld}");
+                    if !seen_hosts.insert(host.clone()) {
+                        continue;
+                    }
+
+                    let has_tls_cert = certs_dir.join(format!("{host}.crt")).is_file();
                     let scheme = if has_tls_cert { "https" } else { "http" };
+                    let kind_label = if is_linked_dir { "linked" } else { "parked" };
+                    let proto_label = if has_tls_cert { "HTTPS" } else { "HTTP" };
+
                     results.push(DiscoveredService {
                         id: format!("herd-{host}"),
                         name: host.clone(),
                         source: "herd".into(),
                         protocol: "http".into(),
                         target: format!("{scheme}://{host}"),
-                        suggested_subdomain: Some(sanitize_subdomain(&name)),
-                        detail: if has_tls_cert {
-                            "Herd / Valet linked site (HTTPS)".into()
-                        } else {
-                            "Herd / Valet linked site".into()
-                        },
+                        suggested_subdomain: Some(sanitize_subdomain(&site_slug)),
+                        detail: format!("Valet / Herd · {proto_label} ({kind_label})"),
                     });
                 }
             }
         }
     }
 
+    results.sort_by(|a, b| a.name.cmp(&b.name));
     results
 }
 

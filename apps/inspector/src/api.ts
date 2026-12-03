@@ -18,8 +18,25 @@ export async function fetchEntries(): Promise<TrafficEntry[]> {
     return data.entries;
 }
 
-export async function clearEntries(): Promise<void> {
-    await fetch('/api/entries', { method: 'DELETE' });
+export async function clearEntries(tunnel?: string): Promise<void> {
+    const url = tunnel ? `/api/entries?tunnel=${encodeURIComponent(tunnel)}` : '/api/entries';
+    await fetch(url, { method: 'DELETE' });
+}
+
+export async function fetchPausedCaptures(): Promise<string[]> {
+    const data = await json<{ paused_scopes: string[] }>(await fetch('/api/capture'));
+    return data.paused_scopes ?? [];
+}
+
+export async function setCapturePaused(scopeKey: string, paused: boolean): Promise<string[]> {
+    const data = await json<{ paused_scopes: string[] }>(
+        await fetch('/api/capture', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ scope_key: scopeKey, paused }),
+        }),
+    );
+    return data.paused_scopes ?? [];
 }
 
 export async function replayEntry(id: string): Promise<TrafficEntry> {

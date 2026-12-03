@@ -80,6 +80,17 @@ pub struct DiffRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CaptureToggleRequest {
+    pub scope_key: String,
+    pub paused: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PausedCapturesResponse {
+    pub paused_scopes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OkResponse {
     pub ok: bool,
 }

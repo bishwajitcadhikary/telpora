@@ -6,12 +6,14 @@ pub mod store;
 pub mod tap;
 
 /// Shared HTTP request matcher used by both Live Breakpoints and Local Mock Rules.
+#[allow(clippy::too_many_arguments)]
 pub fn matches_request_rule(
     enabled: bool,
     rule_tunnel_key: Option<&str>,
     rule_method: Option<&str>,
     path_pattern: &str,
     tunnel_key: &str,
+    scope_key: &str,
     method: &str,
     path: &str,
 ) -> bool {
@@ -21,6 +23,7 @@ pub fn matches_request_rule(
     if let Some(tk) = rule_tunnel_key
         && !tk.trim().is_empty()
         && tk != tunnel_key
+        && (scope_key.is_empty() || tk != scope_key)
     {
         return false;
     }
@@ -122,6 +125,8 @@ fn default_export_format() -> String {
 pub struct ReplayModifiedPayload {
     pub parent_entry_id: Option<String>,
     pub tunnel_key: Option<String>,
+    #[serde(default)]
+    pub scope_key: Option<String>,
     pub local_target: Option<String>,
     pub public_url: Option<String>,
     pub method: String,
@@ -130,6 +135,17 @@ pub struct ReplayModifiedPayload {
     #[serde(default)]
     pub headers: Vec<(String, String)>,
     pub body: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ClearEntriesQuery {
+    tunnel: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CaptureTogglePayload {
+    scope_key: String,
+    paused: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -263,6 +279,8 @@ fn is_loopback_origin(raw: &str) -> bool {
 pub fn build_inspector_router(store: Arc<InspectorStore>) -> Router {
     Router::new()
         .route("/api/tunnels", get(get_tunnels))
+        .route("/api/tunnels/stats", get(get_tunnel_stats))
+        .route("/api/capture", get(get_paused_captures).post(toggle_capture))
         .route("/api/entries", get(list_entries))
         .route("/api/entries", delete(clear_entries))
         .route("/api/entries/replay-modified", post(replay_modified))
@@ -312,6 +330,7 @@ pub async fn replay_entry_direct(store: &Arc<InspectorStore>, id: &str) -> Resul
         ReplayModifiedPayload {
             parent_entry_id: Some(original.id),
             tunnel_key: Some(original.tunnel_key),
+            scope_key: Some(original.scope_key),
             local_target: Some(original.local_target),
             public_url: Some(original.public_url),
             method: original.method,
@@ -348,6 +367,11 @@ pub async fn execute_replay_core(
         .tunnel_key
         .or_else(|| parent.as_ref().map(|p| p.tunnel_key.clone()))
         .unwrap_or_else(|| "primary".to_owned());
+    let scope_key = payload
+        .scope_key
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| parent.as_ref().map(|p| p.effective_scope().to_owned()))
+        .unwrap_or_else(|| tunnel_key.clone());
     let public_url = payload
         .public_url
         .or_else(|| parent.as_ref().map(|p| p.public_url.clone()))
@@ -413,6 +437,7 @@ pub async fn execute_replay_core(
         id: uuid::Uuid::new_v4().to_string(),
         parent_entry_id: payload.parent_entry_id,
         tunnel_key,
+        scope_key,
         public_url,
         local_target,
         kind: TrafficKind::Http,
@@ -440,6 +465,22 @@ async fn get_tunnels(State(store): State<Arc<InspectorStore>>) -> impl IntoRespo
     Json(json!({ "tunnels": store.tunnels() }))
 }
 
+async fn get_tunnel_stats(State(store): State<Arc<InspectorStore>>) -> impl IntoResponse {
+    Json(json!({ "stats": store.tunnel_stats() }))
+}
+
+async fn get_paused_captures(State(store): State<Arc<InspectorStore>>) -> impl IntoResponse {
+    Json(json!({ "paused_scopes": store.list_paused_capture_scopes() }))
+}
+
+async fn toggle_capture(
+    State(store): State<Arc<InspectorStore>>,
+    Json(payload): Json<CaptureTogglePayload>,
+) -> impl IntoResponse {
+    let paused_scopes = store.set_capture_paused(&payload.scope_key, payload.paused);
+    Json(json!({ "paused_scopes": paused_scopes }))
+}
+
 async fn list_entries(
     State(store): State<Arc<InspectorStore>>,
     Query(query): Query<EntriesQuery>,
@@ -454,8 +495,15 @@ async fn list_entries(
     Json(json!({ "entries": entries }))
 }
 
-async fn clear_entries(State(store): State<Arc<InspectorStore>>) -> impl IntoResponse {
-    store.clear();
+async fn clear_entries(
+    State(store): State<Arc<InspectorStore>>,
+    Query(query): Query<ClearEntriesQuery>,
+) -> impl IntoResponse {
+    if let Some(tunnel) = query.tunnel.filter(|t| !t.trim().is_empty()) {
+        store.clear_tunnel(&tunnel);
+    } else {
+        store.clear();
+    }
     StatusCode::NO_CONTENT
 }
 
@@ -585,6 +633,7 @@ mod tests {
             id: parent_id.clone(),
             parent_entry_id: None,
             tunnel_key: "primary".into(),
+            scope_key: "primary".into(),
             public_url: "https://demo.telpora.io".into(),
             local_target: target_addr.to_string(),
             kind: TrafficKind::Http,

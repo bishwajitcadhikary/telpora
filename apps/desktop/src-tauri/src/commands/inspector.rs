@@ -39,8 +39,22 @@ pub async fn inspector_get(state: State<'_, AppState>, id: String) -> Result<Opt
 }
 
 #[tauri::command]
-pub async fn inspector_clear(state: State<'_, AppState>) -> Result<(), String> {
-    state.inspector_clear().await
+pub async fn inspector_clear(state: State<'_, AppState>, tunnel: Option<String>) -> Result<(), String> {
+    state.inspector_clear(tunnel.as_deref()).await
+}
+
+#[tauri::command]
+pub async fn inspector_paused_captures(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    state.inspector_paused_captures().await
+}
+
+#[tauri::command]
+pub async fn inspector_set_capture_paused(
+    state: State<'_, AppState>,
+    scope_key: String,
+    paused: bool,
+) -> Result<Vec<String>, String> {
+    state.inspector_set_capture_paused(&scope_key, paused).await
 }
 
 #[tauri::command]

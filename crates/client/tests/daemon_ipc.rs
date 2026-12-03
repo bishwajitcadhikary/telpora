@@ -123,6 +123,7 @@ async fn daemon_ipc_persists_rules_syncs_multiple_clients_and_recovers_vite_hot(
         id: "entry-sync-1".to_owned(),
         parent_entry_id: None,
         tunnel_key: "primary".to_owned(),
+        scope_key: "http:demo".to_owned(),
         public_url: "https://demo.tpl.qd.je".to_owned(),
         local_target: "http://127.0.0.1:3000".to_owned(),
         kind: TrafficKind::Http,
@@ -187,6 +188,38 @@ async fn daemon_ipc_persists_rules_syncs_multiple_clients_and_recovers_vite_hot(
         .expect("persisted entries");
     assert_eq!(persisted_entries.len(), 1);
     assert_eq!(persisted_entries[0].id, "entry-sync-1");
+
+    // 7. Verify per-tunnel capture pause, stats, and scoped clear over Unix IPC.
+    let paused = client_c
+        .inspector_set_capture_paused("http:demo", true)
+        .await
+        .expect("pause capture");
+    assert_eq!(paused, vec!["http:demo".to_owned()]);
+    let stats = client_c.inspector_tunnel_stats().await.expect("tunnel stats");
+    assert!(stats.get("http:demo").is_some_and(|s| s.total == 1 && s.capture_paused));
+    client_c
+        .inspector_clear(Some("http:other"))
+        .await
+        .expect("clear unrelated tunnel");
+    assert_eq!(
+        client_c
+            .inspector_list(&EntryFilter::default())
+            .await
+            .expect("list after unrelated clear")
+            .len(),
+        1
+    );
+    client_c
+        .inspector_clear(Some("http:demo"))
+        .await
+        .expect("clear demo tunnel");
+    assert!(
+        client_c
+            .inspector_list(&EntryFilter::default())
+            .await
+            .expect("list after demo clear")
+            .is_empty()
+    );
 
     handle2.shutdown().await;
     let _ = fs::remove_dir_all(&temp_dir);

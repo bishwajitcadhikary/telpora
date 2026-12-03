@@ -58,10 +58,16 @@ const STATUS_OPTIONS = [
     { value: 'failed', label: 'Failed' },
 ];
 
-export function InboxView() {
+interface InboxViewProps {
+    embedded?: boolean;
+    initialSubdomainName?: string;
+}
+
+export function InboxView({ embedded = false, initialSubdomainName }: InboxViewProps = {}) {
     const [deliveries, setDeliveries] = useState<InboxDeliveryRow[]>([]);
     const [subdomains, setSubdomains] = useState<SubdomainRow[]>([]);
     const [subdomainFilter, setSubdomainFilter] = useState<string>('');
+    const [didApplyInitialSubdomain, setDidApplyInitialSubdomain] = useState(false);
     const [statusFilter, setStatusFilter] = useState<string>('');
     const [selectedId, setSelectedId] = useState<string | null>(null);
     const [detail, setDetail] = useState<InboxDeliveryDetail | null>(null);
@@ -87,14 +93,24 @@ export function InboxView() {
                 cloudSubdomainsList(),
                 cloudInboxList(subdomainFilter ? Number(subdomainFilter) : null, statusFilter || null),
             ]);
-            setSubdomains((subsRes.subdomains as SubdomainRow[]) ?? []);
+            const fetchedSubs = (subsRes.subdomains as SubdomainRow[]) ?? [];
+            setSubdomains(fetchedSubs);
             setDeliveries((inboxRes.deliveries as InboxDeliveryRow[]) ?? []);
+            if (initialSubdomainName && !didApplyInitialSubdomain && !subdomainFilter) {
+                const match = fetchedSubs.find(
+                    (s) => s.subdomain.toLowerCase() === initialSubdomainName.toLowerCase(),
+                );
+                setDidApplyInitialSubdomain(true);
+                if (match) {
+                    setSubdomainFilter(String(match.id));
+                }
+            }
         } catch (err) {
             setError(String(err));
         } finally {
             setLoading(false);
         }
-    }, [statusFilter, subdomainFilter]);
+    }, [didApplyInitialSubdomain, initialSubdomainName, statusFilter, subdomainFilter]);
 
     useEffect(() => {
         void refresh();
@@ -169,14 +185,23 @@ export function InboxView() {
         detail?.headers?.find(([k]) => k.toLowerCase() === 'content-type')?.[1] ?? '';
 
     return (
-        <div className="flex h-[calc(100dvh-100px)] min-h-[480px] flex-col gap-4">
-            <PageHeader
-                className="mb-0"
-                title="Inbox"
-                description="Webhooks captured by Telpora Edge while your machine was asleep or offline."
-                actions={
-                    <>
+        <div
+            className={
+                embedded
+                    ? 'flex h-full min-h-0 flex-col gap-3.5'
+                    : 'flex h-[calc(100dvh-100px)] min-h-[480px] flex-col gap-4'
+            }
+        >
+            {embedded ? (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs text-muted-foreground">
+                        {initialSubdomainName
+                            ? `Offline webhooks queued for "${initialSubdomainName}" while your machine was offline.`
+                            : 'Offline webhooks captured by Telpora Edge.'}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
                         <AppSelect
+                            size="sm"
                             value={subdomainFilter}
                             onValueChange={setSubdomainFilter}
                             options={subdomainOptions}
@@ -184,6 +209,7 @@ export function InboxView() {
                             aria-label="Filter by subdomain"
                         />
                         <AppSelect
+                            size="sm"
                             value={statusFilter}
                             onValueChange={setStatusFilter}
                             options={STATUS_OPTIONS}
@@ -192,28 +218,73 @@ export function InboxView() {
                         />
                         <Button
                             variant="outline"
-                            size="icon"
+                            size="icon-sm"
                             aria-label="Refresh Inbox"
                             onClick={() => void refresh()}
                             disabled={loading}
                         >
-                            <RefreshCw className={`size-4 ${loading ? 'animate-spin' : ''}`} />
+                            <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} />
                         </Button>
                         <Button
-                            size="default"
+                            size="sm"
                             onClick={() => void handleReplayAll()}
                             disabled={subdomains.length === 0 || busyAction === 'replay-all'}
                         >
                             {busyAction === 'replay-all' ? (
-                                <Loader2 className="size-4 animate-spin" />
+                                <Loader2 className="size-3.5 animate-spin" />
                             ) : (
-                                <RotateCcw className="size-4" />
+                                <RotateCcw className="size-3.5" />
                             )}
                             Replay All
                         </Button>
-                    </>
-                }
-            />
+                    </div>
+                </div>
+            ) : (
+                <PageHeader
+                    className="mb-0"
+                    title="Inbox"
+                    description="Webhooks captured by Telpora Edge while your machine was asleep or offline."
+                    actions={
+                        <>
+                            <AppSelect
+                                value={subdomainFilter}
+                                onValueChange={setSubdomainFilter}
+                                options={subdomainOptions}
+                                className="w-40"
+                                aria-label="Filter by subdomain"
+                            />
+                            <AppSelect
+                                value={statusFilter}
+                                onValueChange={setStatusFilter}
+                                options={STATUS_OPTIONS}
+                                className="w-32"
+                                aria-label="Filter by status"
+                            />
+                            <Button
+                                variant="outline"
+                                size="icon"
+                                aria-label="Refresh Inbox"
+                                onClick={() => void refresh()}
+                                disabled={loading}
+                            >
+                                <RefreshCw className={`size-4 ${loading ? 'animate-spin' : ''}`} />
+                            </Button>
+                            <Button
+                                size="default"
+                                onClick={() => void handleReplayAll()}
+                                disabled={subdomains.length === 0 || busyAction === 'replay-all'}
+                            >
+                                {busyAction === 'replay-all' ? (
+                                    <Loader2 className="size-4 animate-spin" />
+                                ) : (
+                                    <RotateCcw className="size-4" />
+                                )}
+                                Replay All
+                            </Button>
+                        </>
+                    }
+                />
+            )}
 
             {message && (
                 <div className="rounded-2xl bg-success/10 px-4 py-2.5 text-xs font-medium text-success">{message}</div>

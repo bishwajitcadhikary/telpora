@@ -27,6 +27,44 @@ use crate::tunnel::forwarder::{
 };
 use crate::tunnel::{build_edge_policy, resolve_edge_ws_url, session, stack};
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct TunnelPolicySummary {
+    #[serde(default)]
+    pub host_header: Option<String>,
+    #[serde(default)]
+    pub prevent_cors: bool,
+    #[serde(default)]
+    pub replay_inbox: bool,
+    #[serde(default)]
+    pub spa: bool,
+    #[serde(default)]
+    pub dir_listing: bool,
+    #[serde(default)]
+    pub has_basic_auth: bool,
+    #[serde(default)]
+    pub has_bearer_token: bool,
+    #[serde(default)]
+    pub email_auth: Vec<String>,
+    #[serde(default)]
+    pub allow_ips: Vec<String>,
+    #[serde(default)]
+    pub deny_ips: Vec<String>,
+    #[serde(default)]
+    pub allow_presets: Vec<String>,
+    #[serde(default)]
+    pub verify_webhook: Option<String>,
+    #[serde(default)]
+    pub rate_limit_rpm: Option<u32>,
+    #[serde(default)]
+    pub max_body: Option<String>,
+    #[serde(default)]
+    pub request_headers: Vec<String>,
+    #[serde(default)]
+    pub response_headers: Vec<String>,
+    #[serde(default)]
+    pub routes: Vec<(String, String)>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ManagedTunnelSnapshot {
     pub id: String,
@@ -36,6 +74,14 @@ pub struct ManagedTunnelSnapshot {
     pub region: String,
     pub public_urls: Vec<String>,
     pub local_target: String,
+    #[serde(default)]
+    pub scope_key: String,
+    #[serde(default)]
+    pub tunnel_keys: Vec<String>,
+    #[serde(default)]
+    pub subdomain: Option<String>,
+    #[serde(default)]
+    pub policy_summary: TunnelPolicySummary,
     pub motd: Option<String>,
     pub last_error: Option<String>,
     pub started_at_ms: u64,
@@ -279,6 +325,30 @@ impl TunnelManager {
             .and_then(crate::config::parse_byte_size)
             .map(|n| n as u64);
 
+        let policy_summary = TunnelPolicySummary {
+            host_header: req.host_header.clone(),
+            prevent_cors: req.prevent_cors,
+            replay_inbox: req.replay_inbox,
+            spa: false,
+            dir_listing: false,
+            has_basic_auth: req.basic_auth.as_deref().is_some_and(|s| !s.trim().is_empty()),
+            has_bearer_token: req.bearer_token.as_deref().is_some_and(|s| !s.trim().is_empty()),
+            email_auth: req.email_auth.clone(),
+            allow_ips: req.allow_ips.clone(),
+            deny_ips: req.deny_ips.clone(),
+            allow_presets: req.allow_presets.clone(),
+            verify_webhook: req
+                .verify_webhook
+                .as_deref()
+                .and_then(|v| v.split(':').next())
+                .map(str::to_owned),
+            rate_limit_rpm: req.rate_limit,
+            max_body: req.max_body.clone(),
+            request_headers: req.request_headers.clone(),
+            response_headers: req.response_headers.clone(),
+            routes: req.routes.clone(),
+        };
+
         let policy = build_edge_policy(
             req.allow_ips,
             req.deny_ips,
@@ -314,18 +384,27 @@ impl TunnelManager {
             .name
             .filter(|n| !n.trim().is_empty())
             .unwrap_or_else(|| req.target.clone());
-        let unique_key = make_unique_tunnel_key("http", req.subdomain.as_deref().unwrap_or(&name));
+        let clean_subdomain = req.subdomain.filter(|s| !s.trim().is_empty());
+        let clean_domain = req.domain.filter(|s| !s.trim().is_empty());
+        let scope_key = make_scope_key(
+            "http",
+            clean_subdomain.as_deref(),
+            clean_domain.as_deref(),
+            &local_target.authority,
+        );
+        let unique_key = make_unique_tunnel_key("http", clean_subdomain.as_deref().unwrap_or(&name));
 
         let mut routing = TunnelRoutingMap::new();
         routing.insert(
             unique_key.clone(),
             TunnelRouteTable {
+                scope_key: scope_key.clone(),
                 default_target: Arc::clone(&local_target),
                 path_routes: route_targets,
             },
         );
 
-        let custom_domain = req.domain.filter(|s| !s.trim().is_empty()).or_else(|| {
+        let custom_domain = clean_domain.or_else(|| {
             let trimmed = config.default_domain.trim();
             if trimmed.is_empty() {
                 None
@@ -336,7 +415,7 @@ impl TunnelManager {
 
         let mut specs = vec![TunnelSpec::Http {
             tunnel_key: unique_key,
-            subdomain: req.subdomain.filter(|s| !s.trim().is_empty()),
+            subdomain: clean_subdomain.clone(),
             custom_domain,
             local_target: local_target.connect_addr(),
             path_routes: path_specs,
@@ -360,7 +439,10 @@ impl TunnelManager {
                 policy: telpora_protocol::policy::EdgePolicyConfig::default(),
                 replay_inbox: false,
             });
-            routing.insert("vite-hmr".to_owned(), TunnelRouteTable::single(vite_target));
+            routing.insert(
+                "vite-hmr".to_owned(),
+                TunnelRouteTable::single_scoped(vite_target, scope_key.clone()),
+            );
             vite_info = Some(hot);
         }
 
@@ -373,6 +455,9 @@ impl TunnelManager {
             name,
             "http".to_owned(),
             req.target,
+            scope_key,
+            clean_subdomain,
+            policy_summary,
             region,
             token,
             config.resolved_control_url(req.control_url.as_deref()),
@@ -393,9 +478,19 @@ impl TunnelManager {
             .name
             .filter(|n| !n.trim().is_empty())
             .unwrap_or_else(|| format!("tcp:{}", req.target));
+        let scope_key = make_scope_key("tcp", None, None, &local_target.connect_addr());
         let unique_key = make_unique_tunnel_key("tcp", &name);
         let mut routing = TunnelRoutingMap::new();
-        routing.insert(unique_key.clone(), TunnelRouteTable::single(Arc::clone(&local_target)));
+        routing.insert(
+            unique_key.clone(),
+            TunnelRouteTable::single_scoped(Arc::clone(&local_target), scope_key.clone()),
+        );
+
+        let policy_summary = TunnelPolicySummary {
+            allow_ips: req.allow_ips.clone(),
+            deny_ips: req.deny_ips.clone(),
+            ..TunnelPolicySummary::default()
+        };
 
         let spec = TunnelSpec::Tcp {
             tunnel_key: unique_key,
@@ -416,6 +511,9 @@ impl TunnelManager {
             name,
             "tcp".to_owned(),
             req.target,
+            scope_key,
+            None,
+            policy_summary,
             region,
             token,
             config.resolved_control_url(req.control_url.as_deref()),
@@ -453,12 +551,26 @@ impl TunnelManager {
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_else(|| req.folder_path.clone());
         let name = req.name.filter(|n| !n.trim().is_empty()).unwrap_or(folder_name);
-        let unique_key = make_unique_tunnel_key("static", req.subdomain.as_deref().unwrap_or(&name));
+        let clean_subdomain = req.subdomain.filter(|s| !s.trim().is_empty());
+        let clean_domain = req.domain.filter(|s| !s.trim().is_empty());
+        let scope_key = make_scope_key("static", clean_subdomain.as_deref(), clean_domain.as_deref(), &name);
+        let unique_key = make_unique_tunnel_key("static", clean_subdomain.as_deref().unwrap_or(&name));
 
         let local_addr = static_handle.addr.to_string();
         let local_target = Arc::new(LocalTarget::parse(&local_addr, false)?);
         let mut routing = TunnelRoutingMap::new();
-        routing.insert(unique_key.clone(), TunnelRouteTable::single(Arc::clone(&local_target)));
+        routing.insert(
+            unique_key.clone(),
+            TunnelRouteTable::single_scoped(Arc::clone(&local_target), scope_key.clone()),
+        );
+
+        let policy_summary = TunnelPolicySummary {
+            spa: req.spa,
+            dir_listing: req.dir_listing,
+            has_basic_auth: req.basic_auth.as_deref().is_some_and(|s| !s.trim().is_empty()),
+            email_auth: req.email_auth.clone(),
+            ..TunnelPolicySummary::default()
+        };
 
         let policy = build_edge_policy(
             Vec::new(),
@@ -474,8 +586,8 @@ impl TunnelManager {
 
         let spec = TunnelSpec::Http {
             tunnel_key: unique_key,
-            subdomain: req.subdomain.filter(|s| !s.trim().is_empty()),
-            custom_domain: req.domain.filter(|s| !s.trim().is_empty()),
+            subdomain: clean_subdomain.clone(),
+            custom_domain: clean_domain,
             local_target: local_target.connect_addr(),
             path_routes: Vec::new(),
             policy,
@@ -491,6 +603,9 @@ impl TunnelManager {
             name,
             "static".to_owned(),
             req.folder_path,
+            scope_key,
+            clean_subdomain,
+            policy_summary,
             region,
             token,
             config.resolved_control_url(req.control_url.as_deref()),
@@ -524,10 +639,14 @@ impl TunnelManager {
         let token = require_token(&config)?;
         let compiled = stack::compile_project_stack(&project, no_inbox_replay).await?;
         let summary_target = format!("{} tunnel(s)", compiled.specs.len());
+        let scope_key = make_scope_key("stack", None, None, &stack_name);
         self.spawn_managed_session(
             stack_name,
             "stack".to_owned(),
             summary_target,
+            scope_key,
+            None,
+            TunnelPolicySummary::default(),
             project.region,
             token,
             config.resolved_control_url(control_url_override.as_deref()),
@@ -546,6 +665,9 @@ impl TunnelManager {
         name: String,
         kind: String,
         local_target_label: String,
+        scope_key: String,
+        subdomain: Option<String>,
+        policy_summary: TunnelPolicySummary,
         requested_region: String,
         token: String,
         control_url: String,
@@ -566,6 +688,13 @@ impl TunnelManager {
             )
         };
 
+        let tunnel_keys: Vec<String> = specs
+            .iter()
+            .map(|spec| match spec {
+                TunnelSpec::Http { tunnel_key, .. } | TunnelSpec::Tcp { tunnel_key, .. } => tunnel_key.clone(),
+            })
+            .collect();
+
         let id = Uuid::new_v4().to_string();
         let snapshot = ManagedTunnelSnapshot {
             id: id.clone(),
@@ -575,17 +704,14 @@ impl TunnelManager {
             region: resolved_region,
             public_urls: Vec::new(),
             local_target: local_target_label,
+            scope_key,
+            tunnel_keys: tunnel_keys.clone(),
+            subdomain,
+            policy_summary,
             motd: None,
             last_error: None,
             started_at_ms: crate::inspector::store::now_millis(),
         };
-
-        let tunnel_keys: Vec<String> = specs
-            .iter()
-            .map(|spec| match spec {
-                TunnelSpec::Http { tunnel_key, .. } | TunnelSpec::Tcp { tunnel_key, .. } => tunnel_key.clone(),
-            })
-            .collect();
 
         let mgr = Arc::clone(self);
         let task_id = id.clone();
@@ -737,6 +863,7 @@ impl TunnelManager {
                         .unwrap_or_else(|| s.name.clone());
                     ActiveTunnelStatus {
                         tunnel_key: key,
+                        scope_key: s.scope_key.clone(),
                         kind: s.kind.clone(),
                         public_url: url,
                         local_target: s.local_target.clone(),
@@ -965,6 +1092,35 @@ fn require_token(config: &GlobalConfig) -> Result<String, String> {
         .resolved_token()
         .filter(|t| !t.trim().is_empty())
         .ok_or_else(|| "Not authenticated. Sign in via Device Flow or set an API token in Settings.".to_owned())
+}
+
+fn make_scope_key(kind: &str, subdomain: Option<&str>, domain: Option<&str>, fallback: &str) -> String {
+    let raw = subdomain
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| domain.map(str::trim).filter(|s| !s.is_empty()))
+        .unwrap_or(fallback)
+        .trim()
+        .to_ascii_lowercase();
+    let clean: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '_') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect::<String>()
+        .trim_matches('-')
+        .chars()
+        .take(48)
+        .collect();
+    if clean.is_empty() {
+        format!("{kind}:default")
+    } else {
+        format!("{kind}:{clean}")
+    }
 }
 
 fn make_unique_tunnel_key(prefix: &str, hint: &str) -> String {

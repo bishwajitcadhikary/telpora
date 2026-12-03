@@ -207,13 +207,34 @@ impl AppState {
         }
     }
 
-    pub async fn inspector_clear(&self) -> Result<(), String> {
+    pub async fn inspector_clear(&self, tunnel: Option<&str>) -> Result<(), String> {
         match self.ensure_backend().await? {
             DaemonBackend::Embedded(h) => {
-                h.runtime.inspector.clear();
+                if let Some(scope) = tunnel.map(str::trim).filter(|s| !s.is_empty()) {
+                    h.runtime.inspector.clear_tunnel(scope);
+                } else {
+                    h.runtime.inspector.clear();
+                }
                 Ok(())
             }
-            DaemonBackend::Remote(c) => c.inspector_clear().await,
+            DaemonBackend::Remote(c) => c.inspector_clear(tunnel).await,
+        }
+    }
+
+    pub async fn inspector_paused_captures(&self) -> Result<Vec<String>, String> {
+        match self.ensure_backend().await? {
+            DaemonBackend::Embedded(h) => Ok(h.runtime.inspector.list_paused_capture_scopes()),
+            DaemonBackend::Remote(c) => c.inspector_paused_captures().await,
+        }
+    }
+
+    pub async fn inspector_set_capture_paused(&self, scope_key: &str, paused: bool) -> Result<Vec<String>, String> {
+        match self.ensure_backend().await? {
+            DaemonBackend::Embedded(h) => {
+                h.runtime.inspector.set_capture_paused(scope_key, paused);
+                Ok(h.runtime.inspector.list_paused_capture_scopes())
+            }
+            DaemonBackend::Remote(c) => c.inspector_set_capture_paused(scope_key, paused).await,
         }
     }
 

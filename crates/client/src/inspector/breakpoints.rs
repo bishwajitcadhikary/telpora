@@ -22,6 +22,8 @@ pub struct PausedRequest {
     pub rule_id: String,
     pub rule_name: String,
     pub tunnel_key: String,
+    #[serde(default)]
+    pub scope_key: String,
     pub public_url: String,
     pub method: String,
     pub path: String,
@@ -97,11 +99,21 @@ impl BreakpointRegistry {
         rules.len() != before
     }
 
-    pub fn match_rule(&self, tunnel_key: &str, method: &str, path: &str) -> Option<BreakpointRule> {
+    pub fn match_rule(&self, tunnel_key: &str, scope_key: &str, method: &str, path: &str) -> Option<BreakpointRule> {
         let rules = self.rules.read().expect("breakpoint rules read lock");
+        // Prioritize tunnel-scoped rules over global (unscoped) rules.
         rules
             .iter()
-            .find(|rule| rule_matches(rule, tunnel_key, method, path))
+            .find(|rule| {
+                rule.tunnel_key.as_deref().is_some_and(|tk| !tk.trim().is_empty())
+                    && rule_matches(rule, tunnel_key, scope_key, method, path)
+            })
+            .or_else(|| {
+                rules.iter().find(|rule| {
+                    rule.tunnel_key.as_deref().is_none_or(|tk| tk.trim().is_empty())
+                        && rule_matches(rule, tunnel_key, scope_key, method, path)
+                })
+            })
             .cloned()
     }
 
@@ -122,6 +134,7 @@ impl BreakpointRegistry {
         &self,
         rule: &BreakpointRule,
         tunnel_key: &str,
+        scope_key: &str,
         public_url: &str,
         method: &str,
         path: &str,
@@ -134,11 +147,17 @@ impl BreakpointRegistry {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis() as u64;
+        let effective_scope = if scope_key.trim().is_empty() {
+            tunnel_key.to_owned()
+        } else {
+            scope_key.to_owned()
+        };
         let snapshot = PausedRequest {
             id: id.clone(),
             rule_id: rule.id.clone(),
             rule_name: rule.name.clone(),
             tunnel_key: tunnel_key.to_owned(),
+            scope_key: effective_scope,
             public_url: public_url.to_owned(),
             method: method.to_owned(),
             path: path.to_owned(),
@@ -186,13 +205,14 @@ impl BreakpointRegistry {
     }
 }
 
-fn rule_matches(rule: &BreakpointRule, tunnel_key: &str, method: &str, path: &str) -> bool {
+fn rule_matches(rule: &BreakpointRule, tunnel_key: &str, scope_key: &str, method: &str, path: &str) -> bool {
     crate::inspector::matches_request_rule(
         rule.enabled,
         rule.tunnel_key.as_deref(),
         rule.method.as_deref(),
         &rule.path_pattern,
         tunnel_key,
+        scope_key,
         method,
         path,
     )
@@ -205,22 +225,43 @@ mod tests {
     #[tokio::test]
     async fn breakpoint_matches_pauses_and_resolves() {
         let reg = BreakpointRegistry::new();
-        let rule = reg.upsert_rule(BreakpointRule {
+        let global_rule = reg.upsert_rule(BreakpointRule {
             id: String::new(),
-            name: "Stripe Hook".into(),
+            name: "Global Stripe Hook".into(),
             enabled: true,
             method: Some("POST".into()),
             path_pattern: "/webhooks/stripe*".into(),
             tunnel_key: None,
         });
+        let scoped_rule = reg.upsert_rule(BreakpointRule {
+            id: String::new(),
+            name: "Kitchen Scoped Hook".into(),
+            enabled: true,
+            method: Some("POST".into()),
+            path_pattern: "/webhooks/stripe*".into(),
+            tunnel_key: Some("http:kitchen.test".into()),
+        });
 
-        assert!(reg.match_rule("web", "GET", "/webhooks/stripe").is_none());
-        let matched = reg.match_rule("web", "POST", "/webhooks/stripe").expect("should match");
-        assert_eq!(matched.id, rule.id);
+        assert!(
+            reg.match_rule("http-web-111111", "http:web.test", "GET", "/webhooks/stripe")
+                .is_none()
+        );
+        // Unscoped tunnel falls back to global rule.
+        let matched_global = reg
+            .match_rule("http-web-111111", "http:web.test", "POST", "/webhooks/stripe")
+            .expect("should match global");
+        assert_eq!(matched_global.id, global_rule.id);
+
+        // Scoped tunnel prioritizes tunnel-scoped rule even when ephemeral wire tunnel_key changes.
+        let matched_scoped = reg
+            .match_rule("http-kitchen-new999", "http:kitchen.test", "POST", "/webhooks/stripe")
+            .expect("should match scoped rule by stable scope_key");
+        assert_eq!(matched_scoped.id, scoped_rule.id);
 
         let (paused, rx) = reg.register_pause(
-            &matched,
-            "web",
+            &matched_scoped,
+            "http-kitchen-new999",
+            "http:kitchen.test",
             "https://demo.telpora.test",
             "POST",
             "/webhooks/stripe",
@@ -228,6 +269,7 @@ mod tests {
             vec![("content-type".into(), "application/json".into())],
             r#"{"ok":false}"#.into(),
         );
+        assert_eq!(paused.scope_key, "http:kitchen.test");
         assert_eq!(reg.list_paused().len(), 1);
 
         assert!(reg.resolve(

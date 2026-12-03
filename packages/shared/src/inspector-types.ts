@@ -28,6 +28,7 @@ export interface TrafficEntry {
     id: string;
     parent_entry_id: string | null;
     tunnel_key: string;
+    scope_key?: string;
     public_url: string;
     local_target: string;
     kind: TrafficKind;
@@ -50,6 +51,7 @@ export interface TrafficEntry {
 
 export interface ActiveTunnel {
     tunnel_key: string;
+    scope_key?: string;
     kind: string;
     public_url: string;
     local_target: string;
@@ -62,6 +64,8 @@ export type InspectorEvent =
     | { type: 'ws_frame_added'; entry_id: string; frame: WsFrame }
     | { type: 'sse_event_added'; entry_id: string; event: SseEvent }
     | { type: 'entries_cleared' }
+    | { type: 'tunnel_entries_cleared'; tunnel_key: string }
+    | { type: 'capture_state_changed'; scope_key: string; paused: boolean }
     | { type: 'tunnels_updated'; tunnels: ActiveTunnel[] };
 
 export interface Filters {

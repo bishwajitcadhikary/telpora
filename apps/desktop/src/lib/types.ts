@@ -1,15 +1,44 @@
+export interface TunnelPolicySummary {
+    basic_auth_enabled: boolean;
+    bearer_token_enabled: boolean;
+    email_auth_count: number;
+    allow_cidrs: string[];
+    deny_cidrs: string[];
+    allow_presets: string[];
+    verify_webhook: string | null;
+    rate_limit_rpm: number | null;
+    max_body_bytes: number | null;
+    prevent_cors: boolean;
+    host_header: string | null;
+}
+
 export interface ManagedTunnelSnapshot {
     id: string;
     name: string;
-    kind: 'http' | 'tcp' | 'static' | 'stack' | string;
+    kind: 'http' | 'tcp' | 'static' | 'stack' | 'cli' | 'cli-tcp' | string;
     status: 'connecting' | 'connected' | 'reconnecting' | 'error' | 'stopped' | string;
     region: string;
     public_urls: string[];
     local_target: string;
+    scope_key?: string;
+    tunnel_keys?: string[];
+    subdomain?: string | null;
+    policy_summary?: TunnelPolicySummary;
     motd: string | null;
     last_error: string | null;
     started_at_ms: number;
 }
+
+export interface TunnelScopeContext {
+    tunnelId: string;
+    scopeKey: string;
+    tunnelKeys: string[];
+    label: string;
+    publicUrl?: string;
+    localTarget?: string;
+}
+
+export type TunnelDetailTab = 'inspector' | 'intercept' | 'policies' | 'inbox' | 'overview';
 
 export interface DiscoveredService {
     id: string;
@@ -76,6 +105,7 @@ export type {
 export interface ReplayModifiedPayload {
     parent_entry_id?: string | null;
     tunnel_key?: string | null;
+    scope_key?: string | null;
     local_target?: string | null;
     public_url?: string | null;
     method: string;
@@ -135,6 +165,7 @@ export interface PausedRequest {
     rule_id: string;
     rule_name: string;
     tunnel_key: string;
+    scope_key?: string;
     public_url: string;
     method: string;
     path: string;
@@ -278,6 +309,7 @@ export interface AppNotificationPayload {
     entry_id?: string | null;
     pause_id?: string | null;
     tunnel_name?: string | null;
+    scope_key?: string | null;
     subdomain?: string | null;
 }
 
@@ -359,6 +391,7 @@ export interface UpdateCheckResult {
 
 export type WorkbenchViewId =
     | 'tunnels'
+    | 'tunnel-detail'
     | 'inspector'
     | 'intercept'
     | 'inbox'

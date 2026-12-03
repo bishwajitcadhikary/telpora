@@ -1,5 +1,6 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
+    ArrowUpRight,
     Check,
     ChevronsUpDown,
     Copy,
@@ -7,6 +8,8 @@ import {
     Edit3,
     GitCompareArrows,
     Loader2,
+    Pause,
+    Play,
     RotateCcw,
     Search,
     Trash2,
@@ -39,6 +42,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@telpora/ui/tabs';
 import { AppSelect } from '@/components/app-select';
 import { CodeEditor, detectCodeLanguage } from '@/components/code-editor';
 import { ConfirmDialog } from '@/components/confirm-dialog';
+import { FilterGroup } from '@/components/filter-group';
 import {
     HeaderKvEditor,
     type KeyValueRow,
@@ -55,10 +59,27 @@ import {
     inspectorReplay,
     inspectorReplayModified,
 } from '@/lib/tauri';
-import type { EntryDiffResult, TrafficEntry } from '@/lib/types';
+import {
+    entryMatchesScope,
+    formatScopeLabel,
+    getEntryScopeKey,
+    getTunnelScopeKey,
+} from '@/lib/tunnel-scope';
+import type {
+    EntryDiffResult,
+    ManagedTunnelSnapshot,
+    TrafficEntry,
+    TunnelScopeContext,
+} from '@/lib/types';
 
 interface InspectorViewProps {
     entries: TrafficEntry[];
+    tunnels?: ManagedTunnelSnapshot[];
+    embedded?: boolean;
+    tunnelScope?: TunnelScopeContext;
+    capturePaused?: boolean;
+    onToggleCapturePaused?: () => void;
+    onOpenTunnelDetail?: (tunnelId: string) => void;
     focusEntryId?: string | null;
     onClearFocusEntry?: () => void;
     onEntriesChanged: () => void;
@@ -362,6 +383,12 @@ function PayloadViewer({
 
 export function InspectorView({
     entries,
+    tunnels = [],
+    embedded = false,
+    tunnelScope,
+    capturePaused = false,
+    onToggleCapturePaused,
+    onOpenTunnelDetail,
     focusEntryId,
     onClearFocusEntry,
     onEntriesChanged,
@@ -404,14 +431,47 @@ export function InspectorView({
         }
     }, [focusEntryId, onClearFocusEntry]);
 
-    const tunnelOptions = useMemo(() => {
-        const keys = Array.from(new Set(entries.map((e) => e.tunnel_key).filter(Boolean))).sort();
-        return [{ value: '', label: 'All Tunnels' }, ...keys.map((k) => ({ value: k, label: k }))];
-    }, [entries]);
+    const scopedBaseEntries = useMemo(() => {
+        if (!tunnelScope) return entries;
+        return entries.filter((e) => entryMatchesScope(e, tunnelScope));
+    }, [entries, tunnelScope]);
+
+    const scopePills = useMemo(() => {
+        if (tunnelScope) return [];
+        const counts = new Map<string, number>();
+        for (const e of entries) {
+            const sk = getEntryScopeKey(e);
+            counts.set(sk, (counts.get(sk) ?? 0) + 1);
+        }
+        const seen = new Set<string>();
+        const items: { scopeKey: string; label: string; count: number; tunnelId?: string }[] = [];
+        for (const t of tunnels) {
+            if (t.kind === 'tcp' || t.kind === 'cli-tcp') continue;
+            const sk = getTunnelScopeKey(t);
+            if (seen.has(sk)) continue;
+            seen.add(sk);
+            const count = entries.filter((e) =>
+                entryMatchesScope(e, { scopeKey: sk, tunnelKeys: t.tunnel_keys ?? [] }),
+            ).length;
+            items.push({ scopeKey: sk, label: t.name, count, tunnelId: t.id });
+        }
+        for (const [sk, count] of counts.entries()) {
+            if (!seen.has(sk)) {
+                seen.add(sk);
+                items.push({ scopeKey: sk, label: formatScopeLabel(sk, tunnels), count });
+            }
+        }
+        return items;
+    }, [entries, tunnelScope, tunnels]);
+
+    const activeTunnelFilterMatch = useMemo(
+        () => scopePills.find((p) => p.scopeKey === tunnelFilter) ?? null,
+        [scopePills, tunnelFilter],
+    );
 
     const resourceCounts = useMemo(() => {
         const map = new Map<ResourceMode, number>();
-        for (const e of entries) {
+        for (const e of scopedBaseEntries) {
             const mode = classifyResourceMode(e);
             map.set(mode, (map.get(mode) ?? 0) + 1);
             if (e.webhook && mode !== 'webhook') {
@@ -419,13 +479,22 @@ export function InspectorView({
             }
         }
         return map;
-    }, [entries]);
+    }, [scopedBaseEntries]);
 
     const filtered = useMemo(() => {
         const needle = q.trim().toLowerCase();
-        return entries.filter((e) => {
+        return scopedBaseEntries.filter((e) => {
             if (methodFilter && e.method.toUpperCase() !== methodFilter) return false;
-            if (tunnelFilter && e.tunnel_key !== tunnelFilter) return false;
+            if (!tunnelScope && tunnelFilter) {
+                const matchedTunnel = tunnels.find((t) => getTunnelScopeKey(t) === tunnelFilter);
+                const matches = matchedTunnel
+                    ? entryMatchesScope(e, {
+                          scopeKey: tunnelFilter,
+                          tunnelKeys: matchedTunnel.tunnel_keys ?? [],
+                      })
+                    : getEntryScopeKey(e) === tunnelFilter || e.tunnel_key === tunnelFilter;
+                if (!matches) return false;
+            }
             if (resourceMode !== 'all') {
                 if (resourceMode === 'webhook') {
                     if (!e.webhook) return false;
@@ -451,16 +520,20 @@ export function InspectorView({
                 (e.response_body?.toLowerCase().includes(needle) ?? false)
             );
         });
-    }, [entries, methodFilter, q, resourceMode, statusFilter, tunnelFilter]);
+    }, [methodFilter, q, resourceMode, scopedBaseEntries, statusFilter, tunnelFilter, tunnelScope, tunnels]);
 
     const selected = useMemo(
-        () => filtered.find((e) => e.id === selectedId) ?? entries.find((e) => e.id === selectedId) ?? filtered[0] ?? null,
-        [entries, filtered, selectedId],
+        () =>
+            filtered.find((e) => e.id === selectedId) ??
+            scopedBaseEntries.find((e) => e.id === selectedId) ??
+            filtered[0] ??
+            null,
+        [filtered, scopedBaseEntries, selectedId],
     );
 
     const diffCandidates = useMemo(() => {
         const qNeedle = diffPickerQuery.trim().toLowerCase();
-        return entries
+        return scopedBaseEntries
             .filter((e) => e.id !== selected?.id)
             .filter((e) => {
                 if (!qNeedle) return true;
@@ -473,11 +546,11 @@ export function InspectorView({
                     new Date(e.started_at_ms).toLocaleTimeString().toLowerCase().includes(qNeedle)
                 );
             });
-    }, [diffPickerQuery, entries, selected?.id]);
+    }, [diffPickerQuery, scopedBaseEntries, selected?.id]);
 
     const diffRightEntry = useMemo(
-        () => entries.find((e) => e.id === diffRightId) ?? null,
-        [diffRightId, entries],
+        () => scopedBaseEntries.find((e) => e.id === diffRightId) ?? null,
+        [diffRightId, scopedBaseEntries],
     );
 
     const listRef = useRef<HTMLDivElement>(null);
@@ -521,6 +594,7 @@ export function InspectorView({
             const created = await inspectorReplayModified({
                 parent_entry_id: selected.id,
                 tunnel_key: selected.tunnel_key,
+                scope_key: selected.scope_key ?? tunnelScope?.scopeKey ?? null,
                 local_target: selected.local_target,
                 public_url: selected.public_url,
                 method: editMethod,
@@ -564,7 +638,7 @@ export function InspectorView({
     function openDiffModal() {
         if (!selected) return;
         setDiffPickerQuery('');
-        const candidate = entries.find((e) => e.id !== selected.id);
+        const candidate = scopedBaseEntries.find((e) => e.id !== selected.id);
         setDiffOpen(true);
         if (candidate) {
             void runDiff(candidate.id);
@@ -573,10 +647,18 @@ export function InspectorView({
         }
     }
 
+    const activeClearScope = tunnelScope?.scopeKey ?? (tunnelFilter || null);
+    const activeClearLabel = tunnelScope?.label ?? activeTunnelFilterMatch?.label ?? null;
+    const clearableCount = activeClearScope
+        ? tunnelScope
+            ? scopedBaseEntries.length
+            : (activeTunnelFilterMatch?.count ?? filtered.length)
+        : scopedBaseEntries.length;
+
     async function handleConfirmClear() {
         setClearing(true);
         try {
-            await inspectorClear();
+            await inspectorClear(activeClearScope);
             setSelectedId(null);
             setConfirmClearOpen(false);
             onEntriesChanged();
@@ -616,33 +698,97 @@ export function InspectorView({
     );
 
     return (
-        <div className="flex h-[calc(100dvh-100px)] min-h-[500px] flex-col gap-3.5">
-            <PageHeader
-                className="mb-0"
-                title="Inspector"
-                description="Real-time HTTP, WebSocket, and SSE traffic stream with DevTools resource filters, syntax-highlighted payloads, replay, diff, and export."
-                actions={
-                    <Button
-                        variant="outline"
-                        size="default"
-                        onClick={() => setConfirmClearOpen(true)}
-                        disabled={entries.length === 0 || clearing}
-                    >
-                        {clearing ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
-                        Clear ({entries.length})
-                    </Button>
-                }
-            />
+        <div
+            className={
+                embedded
+                    ? 'flex h-full min-h-0 flex-col gap-3.5'
+                    : 'flex h-[calc(100dvh-100px)] min-h-[500px] flex-col gap-3.5'
+            }
+        >
+            {!embedded && (
+                <PageHeader
+                    className="mb-0"
+                    title="Inspector · All Tunnels"
+                    description="Live cross-tunnel HTTP, WebSocket, and SSE stream. Filter by a tunnel below or jump straight into its dedicated workspace."
+                    actions={
+                        <Button
+                            variant="outline"
+                            size="default"
+                            onClick={() => setConfirmClearOpen(true)}
+                            disabled={clearableCount === 0 || clearing}
+                        >
+                            {clearing ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
+                            {activeClearLabel
+                                ? `Clear ${activeClearLabel} (${clearableCount})`
+                                : `Clear All (${clearableCount})`}
+                        </Button>
+                    }
+                />
+            )}
 
-            {/* Filter Toolbar: Search + Base UI Selects + Browser DevTools Resource Mode Strip */}
+            {embedded && capturePaused && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2 text-xs">
+                    <div className="flex items-center gap-2 text-amber-500">
+                        <Pause className="size-3.5 shrink-0" />
+                        <span>
+                            Traffic capture is paused for <strong>{tunnelScope?.label}</strong>. Requests still flow
+                            normally through your tunnel.
+                        </span>
+                    </div>
+                    {onToggleCapturePaused && (
+                        <Button variant="outline" size="sm" onClick={onToggleCapturePaused}>
+                            <Play className="size-3" />
+                            Resume Capture
+                        </Button>
+                    )}
+                </div>
+            )}
+
+            {/* Filter Toolbar: Global Tunnel Scope Pills + Search + Base UI Selects + DevTools Resource Strip */}
             <div className="space-y-2 rounded-2xl bg-card p-3">
+                {!embedded && scopePills.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-2 border-b border-border/50 pb-2">
+                        <span className="text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
+                            Scope
+                        </span>
+                        <FilterGroup
+                            ariaLabel="Filter traffic by tunnel scope"
+                            value={tunnelFilter}
+                            onValueChange={setTunnelFilter}
+                            items={[
+                                { id: '', label: 'All Tunnels', count: entries.length },
+                                ...scopePills.map((pill) => ({
+                                    id: pill.scopeKey,
+                                    label: pill.label,
+                                    count: pill.count,
+                                })),
+                            ]}
+                        />
+                        {activeTunnelFilterMatch?.tunnelId && onOpenTunnelDetail && (
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                className="ml-auto h-7 gap-1 px-2 text-xs text-primary"
+                                onClick={() => onOpenTunnelDetail(activeTunnelFilterMatch.tunnelId!)}
+                            >
+                                Open {activeTunnelFilterMatch.label} Workspace
+                                <ArrowUpRight className="size-3.5" />
+                            </Button>
+                        )}
+                    </div>
+                )}
+
                 <div className="flex flex-wrap items-center gap-2">
                     <div className="relative min-w-[200px] flex-1">
                         <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground" />
                         <Input
                             value={q}
                             onChange={(e) => setQ(e.target.value)}
-                            placeholder="Search path, webhook event, provider, body…"
+                            placeholder={
+                                tunnelScope
+                                    ? `Search ${tunnelScope.label} paths, webhooks, payloads…`
+                                    : 'Search path, webhook event, provider, body…'
+                            }
                             className="h-8 rounded-xl pl-8 pr-8 text-xs"
                         />
                         {q && (
@@ -672,55 +818,39 @@ export function InspectorView({
                         className="w-32"
                         aria-label="Filter by HTTP status"
                     />
-                    {tunnelOptions.length > 2 && (
-                        <AppSelect
+                    {embedded && (
+                        <Button
+                            variant="outline"
                             size="sm"
-                            value={tunnelFilter}
-                            onValueChange={setTunnelFilter}
-                            options={tunnelOptions}
-                            className="w-36"
-                            aria-label="Filter by tunnel"
-                        />
+                            onClick={() => setConfirmClearOpen(true)}
+                            disabled={clearableCount === 0 || clearing}
+                        >
+                            {clearing ? <Loader2 className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />}
+                            Clear ({clearableCount})
+                        </Button>
                     )}
                 </div>
 
-                {/* DevTools-style Resource Type Pills */}
-                <div className="flex flex-wrap items-center gap-1">
-                    {RESOURCE_MODES.map((m) => {
-                        const count = m.id === 'all' ? entries.length : (resourceCounts.get(m.id) ?? 0);
-                        const active = resourceMode === m.id;
-                        return (
-                            <button
-                                key={m.id}
-                                type="button"
-                                onClick={() => setResourceMode(m.id)}
-                                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                                    active
-                                        ? 'bg-primary text-primary-foreground'
-                                        : 'bg-muted/70 text-muted-foreground hover:bg-muted hover:text-foreground'
-                                }`}
-                            >
-                                <span>{m.label}</span>
-                                {count > 0 && (
-                                    <span
-                                        className={`font-mono text-[10px] tabular-nums ${
-                                            active ? 'opacity-80' : 'opacity-60'
-                                        }`}
-                                    >
-                                        {count}
-                                    </span>
-                                )}
-                            </button>
-                        );
-                    })}
-                    {(q || methodFilter || statusFilter || tunnelFilter || resourceMode !== 'all') && (
+                {/* DevTools-style Grouped Resource Type Bar */}
+                <div className="flex flex-wrap items-center gap-2">
+                    <FilterGroup
+                        ariaLabel="Filter traffic by resource type"
+                        value={resourceMode}
+                        onValueChange={(id) => setResourceMode(id as ResourceMode)}
+                        items={RESOURCE_MODES.map((m) => ({
+                            id: m.id,
+                            label: m.label,
+                            count: m.id === 'all' ? scopedBaseEntries.length : (resourceCounts.get(m.id) ?? 0),
+                        }))}
+                    />
+                    {(q || methodFilter || statusFilter || (!tunnelScope && tunnelFilter) || resourceMode !== 'all') && (
                         <button
                             type="button"
                             onClick={() => {
                                 setQ('');
                                 setMethodFilter('');
                                 setStatusFilter('');
-                                setTunnelFilter('');
+                                if (!tunnelScope) setTunnelFilter('');
                                 setResourceMode('all');
                             }}
                             className="ml-auto px-1.5 text-[11px] font-medium text-muted-foreground hover:text-foreground"
@@ -743,12 +873,16 @@ export function InspectorView({
                 <div className="flex min-h-[220px] min-w-0 flex-col overflow-hidden rounded-2xl bg-card lg:col-span-5 lg:min-h-0">
                     <div className="flex items-center justify-between border-b border-border/50 px-4 py-2.5 text-xs font-medium text-muted-foreground">
                         <span>
-                            Traffic Stream ({filtered.length}
-                            {filtered.length !== entries.length ? ` / ${entries.length}` : ''})
+                            {tunnelScope ? `${tunnelScope.label} Stream` : 'Traffic Stream'} ({filtered.length}
+                            {filtered.length !== scopedBaseEntries.length ? ` / ${scopedBaseEntries.length}` : ''})
                         </span>
                         <span className="inline-flex items-center gap-1.5 font-mono text-[10px]">
-                            <span className="size-1.5 rounded-full bg-success-solid" />
-                            Live
+                            <span
+                                className={`size-1.5 rounded-full ${
+                                    capturePaused ? 'bg-amber-500' : 'bg-success-solid'
+                                }`}
+                            />
+                            {capturePaused ? 'Paused' : 'Live'}
                         </span>
                     </div>
                     <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto">
@@ -1496,9 +1630,17 @@ export function InspectorView({
             <ConfirmDialog
                 open={confirmClearOpen}
                 onOpenChange={setConfirmClearOpen}
-                title={`Clear all ${entries.length} captured requests?`}
-                description="This clears the local traffic inspector history. Active tunnels and saved rules will not be affected."
-                confirmLabel="Clear Inspector"
+                title={
+                    activeClearLabel
+                        ? `Clear ${clearableCount} captured requests for "${activeClearLabel}"?`
+                        : `Clear all ${clearableCount} captured requests?`
+                }
+                description={
+                    activeClearLabel
+                        ? 'This clears only this tunnel’s traffic history. Other active tunnels and saved rules will not be affected.'
+                        : 'This clears the local traffic inspector history across all tunnels. Active tunnels and saved rules will not be affected.'
+                }
+                confirmLabel={activeClearLabel ? `Clear ${activeClearLabel}` : 'Clear Inspector'}
                 busy={clearing}
                 onConfirm={handleConfirmClear}
             />

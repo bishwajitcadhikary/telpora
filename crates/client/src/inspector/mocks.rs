@@ -61,22 +61,33 @@ impl MockRuleRegistry {
         rules.len() != before
     }
 
-    pub fn match_request(&self, tunnel_key: &str, method: &str, path: &str) -> Option<MockRule> {
+    pub fn match_request(&self, tunnel_key: &str, scope_key: &str, method: &str, path: &str) -> Option<MockRule> {
         let rules = self.rules.read().expect("mock rules read lock");
+        // Prioritize tunnel-scoped rules over global (unscoped) rules.
         rules
             .iter()
-            .find(|rule| mock_matches(rule, tunnel_key, method, path))
+            .find(|rule| {
+                rule.tunnel_key.as_deref().is_some_and(|tk| !tk.trim().is_empty())
+                    && mock_matches(rule, tunnel_key, scope_key, method, path)
+            })
+            .or_else(|| {
+                rules.iter().find(|rule| {
+                    rule.tunnel_key.as_deref().is_none_or(|tk| tk.trim().is_empty())
+                        && mock_matches(rule, tunnel_key, scope_key, method, path)
+                })
+            })
             .cloned()
     }
 }
 
-fn mock_matches(rule: &MockRule, tunnel_key: &str, method: &str, path: &str) -> bool {
+fn mock_matches(rule: &MockRule, tunnel_key: &str, scope_key: &str, method: &str, path: &str) -> bool {
     crate::inspector::matches_request_rule(
         rule.enabled,
         rule.tunnel_key.as_deref(),
         rule.method.as_deref(),
         &rule.path_pattern,
         tunnel_key,
+        scope_key,
         method,
         path,
     )
@@ -103,10 +114,10 @@ mod tests {
         });
 
         let found = reg
-            .match_request("web", "POST", "/api/mock-payment")
+            .match_request("web", "web", "POST", "/api/mock-payment")
             .expect("mock should match");
         assert_eq!(found.status, 201);
-        assert!(reg.match_request("web", "GET", "/api/mock-payment").is_none());
+        assert!(reg.match_request("web", "web", "GET", "/api/mock-payment").is_none());
         assert!(reg.delete(&saved.id));
         assert!(reg.list().is_empty());
     }

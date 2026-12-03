@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use http::header::{
     ACCESS_CONTROL_ALLOW_CREDENTIALS, ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_METHODS,
-    ACCESS_CONTROL_ALLOW_ORIGIN, CONNECTION, HOST, HeaderName, HeaderValue, LOCATION, ORIGIN, REFERER, SET_COOKIE,
-    UPGRADE, VARY,
+    ACCESS_CONTROL_ALLOW_ORIGIN, CONNECTION, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, HOST, HeaderName,
+    HeaderValue, LOCATION, ORIGIN, REFERER, SET_COOKIE, TRANSFER_ENCODING, UPGRADE, VARY,
 };
 use http::{HeaderMap, Method, Request, Response, StatusCode};
 use http_body_util::combinators::BoxBody;
@@ -131,6 +131,7 @@ impl LocalTarget {
 
 #[derive(Debug, Clone)]
 pub struct TunnelRouteTable {
+    pub scope_key: String,
     pub default_target: Arc<LocalTarget>,
     pub path_routes: HashMap<String, Arc<LocalTarget>>,
 }
@@ -138,6 +139,15 @@ pub struct TunnelRouteTable {
 impl TunnelRouteTable {
     pub fn single(target: Arc<LocalTarget>) -> Self {
         Self {
+            scope_key: String::new(),
+            default_target: target,
+            path_routes: HashMap::new(),
+        }
+    }
+
+    pub fn single_scoped(target: Arc<LocalTarget>, scope_key: String) -> Self {
+        Self {
+            scope_key,
             default_target: target,
             path_routes: HashMap::new(),
         }
@@ -182,13 +192,29 @@ pub fn apply_request_rewrites_with_public_url(target: &LocalTarget, headers: &mu
             if !headers.contains_key("x-forwarded-host")
                 && let Ok(val) = HeaderValue::from_str(&pub_authority)
             {
-                headers.insert(HeaderName::from_static("x-forwarded-host"), val);
+                headers.insert(HeaderName::from_static("x-forwarded-host"), val.clone());
+                headers.insert(HeaderName::from_static("x-original-host"), val);
             }
         }
         if !headers.contains_key("x-forwarded-proto")
             && let Ok(val) = HeaderValue::from_str(parsed.scheme())
         {
             headers.insert(HeaderName::from_static("x-forwarded-proto"), val);
+        }
+        if !headers.contains_key("x-forwarded-port") {
+            let port_str = parsed
+                .port_or_known_default()
+                .map(|p| p.to_string())
+                .unwrap_or_else(|| {
+                    if parsed.scheme() == "https" {
+                        "443".into()
+                    } else {
+                        "80".into()
+                    }
+                });
+            if let Ok(val) = HeaderValue::from_str(&port_str) {
+                headers.insert(HeaderName::from_static("x-forwarded-port"), val);
+            }
         }
     }
 
@@ -325,6 +351,10 @@ fn rewrite_redirect_location(location: &str, target: &LocalTarget, public_origin
         format!("https://{}", target.host),
         format!("http://{}", target.host),
     ];
+    // If public origin is HTTPS, also upgrade insecure http://<public_host> redirects to https://.
+    if let Some(pub_rest) = public_origin.strip_prefix("https://") {
+        candidates.push(format!("http://{pub_rest}"));
+    }
     // Alias localhost <-> 127.0.0.1 <-> [::1] on the same port so local redirects rewrite seamlessly.
     if matches!(
         target.host.to_ascii_lowercase().as_str(),
@@ -396,6 +426,11 @@ pub async fn handle_incoming_stream(
         StreamKind::Http { matched_route_id, .. } | StreamKind::WebSocket { matched_route_id, .. } => {
             let target = route_table.resolve_http(matched_route_id.as_deref());
             let tunnel_key = header.tunnel_key.clone();
+            let scope_key = if route_table.scope_key.trim().is_empty() {
+                tunnel_key.clone()
+            } else {
+                route_table.scope_key.clone()
+            };
             let public_url = public_urls
                 .get(&tunnel_key)
                 .cloned()
@@ -404,8 +439,13 @@ pub async fn handle_incoming_stream(
                 let target = Arc::clone(&target);
                 let inspector = inspector.clone();
                 let tunnel_key = tunnel_key.clone();
+                let scope_key = scope_key.clone();
                 let public_url = public_url.clone();
-                async move { Ok::<_, Infallible>(proxy_http_request(req, target, inspector, tunnel_key, public_url).await) }
+                async move {
+                    Ok::<_, Infallible>(
+                        proxy_http_request(req, target, inspector, tunnel_key, scope_key, public_url).await,
+                    )
+                }
             });
 
             if let Err(err) = hyper::server::conn::http1::Builder::new()
@@ -444,8 +484,12 @@ async fn proxy_http_request(
     target: Arc<LocalTarget>,
     inspector: Option<Arc<InspectorStore>>,
     tunnel_key: String,
+    scope_key: String,
     public_url: String,
 ) -> Response<ProxyBody> {
+    let capture_enabled = inspector
+        .as_ref()
+        .is_some_and(|s| !s.is_capture_paused(&tunnel_key, &scope_key));
     let incoming_origin = req
         .headers()
         .get(ORIGIN)
@@ -474,7 +518,7 @@ async fn proxy_http_request(
             Some(&public_url),
             incoming_origin.as_deref(),
         );
-        if let Some(ref store) = inspector {
+        if capture_enabled && let Some(ref store) = inspector {
             let resp_headers: Vec<(String, String)> = resp
                 .headers()
                 .iter()
@@ -484,6 +528,7 @@ async fn proxy_http_request(
                 id: uuid::Uuid::new_v4().to_string(),
                 parent_entry_id: None,
                 tunnel_key,
+                scope_key,
                 public_url,
                 local_target: "cors-preflight".to_owned(),
                 kind: TrafficKind::Http,
@@ -519,7 +564,9 @@ async fn proxy_http_request(
     // 1. Check Local Mock Rules (intercepts even when local server is stopped).
     if !is_ws
         && let Some(ref store) = inspector
-        && let Some(mock) = store.mocks.match_request(&tunnel_key, &method_str, &path_str)
+        && let Some(mock) = store
+            .mocks
+            .match_request(&tunnel_key, &scope_key, &method_str, &path_str)
     {
         let max_mock_bytes = store.max_body_bytes().max(64 * 1024);
         let req_bytes = http_body_util::Limited::new(req.into_body(), max_mock_bytes)
@@ -549,31 +596,34 @@ async fn proxy_http_request(
             });
         apply_response_rewrites(&target, resp.headers_mut());
 
-        let (req_body_str, req_skipped) = store.sanitize_body(&path_str, None, &captured_req_headers, &req_bytes);
-        let webhook = store.decode_webhook(&path_str, &captured_req_headers, req_body_str.as_deref());
-        store.record_entry(TrafficEntry {
-            id: uuid::Uuid::new_v4().to_string(),
-            parent_entry_id: None,
-            tunnel_key,
-            public_url,
-            local_target: format!("mock:{}", mock.name),
-            kind: TrafficKind::Http,
-            method: method_str,
-            path: path_str,
-            query: query_str,
-            status: Some(status.as_u16()),
-            duration_ms: Some(timer.elapsed().as_millis() as u64),
-            started_at_ms,
-            request_headers: captured_req_headers,
-            request_body: req_body_str,
-            request_body_skipped: req_skipped,
-            response_headers: resp_headers,
-            response_body: Some(mock.body),
-            response_body_skipped: None,
-            webhook,
-            ws_frames: Vec::new(),
-            sse_events: Vec::new(),
-        });
+        if capture_enabled {
+            let (req_body_str, req_skipped) = store.sanitize_body(&path_str, None, &captured_req_headers, &req_bytes);
+            let webhook = store.decode_webhook(&path_str, &captured_req_headers, req_body_str.as_deref());
+            store.record_entry(TrafficEntry {
+                id: uuid::Uuid::new_v4().to_string(),
+                parent_entry_id: None,
+                tunnel_key,
+                scope_key,
+                public_url,
+                local_target: format!("mock:{}", mock.name),
+                kind: TrafficKind::Http,
+                method: method_str,
+                path: path_str,
+                query: query_str,
+                status: Some(status.as_u16()),
+                duration_ms: Some(timer.elapsed().as_millis() as u64),
+                started_at_ms,
+                request_headers: captured_req_headers,
+                request_body: req_body_str,
+                request_body_skipped: req_skipped,
+                response_headers: resp_headers,
+                response_body: Some(mock.body),
+                response_body_skipped: None,
+                webhook,
+                ws_frames: Vec::new(),
+                sse_events: Vec::new(),
+            });
+        }
         return resp;
     }
 
@@ -586,7 +636,9 @@ async fn proxy_http_request(
 
     if !is_ws
         && let Some(ref store) = inspector
-        && let Some(rule) = store.breakpoints.match_rule(&tunnel_key, &method_str, &path_str)
+        && let Some(rule) = store
+            .breakpoints
+            .match_rule(&tunnel_key, &scope_key, &method_str, &path_str)
     {
         let (mut parts, body) = req.into_parts();
         let max_bp_bytes = store.max_body_bytes().max(64 * 1024);
@@ -603,6 +655,7 @@ async fn proxy_http_request(
         let (paused, rx) = store.breakpoints.register_pause(
             &rule,
             &tunnel_key,
+            &scope_key,
             &public_url,
             &method_str,
             &path_str,
@@ -640,6 +693,7 @@ async fn proxy_http_request(
                     id: uuid::Uuid::new_v4().to_string(),
                     parent_entry_id: None,
                     tunnel_key,
+                    scope_key,
                     public_url,
                     local_target: format!("breakpoint-mock:{}", rule.name),
                     kind: TrafficKind::Http,
@@ -670,6 +724,7 @@ async fn proxy_http_request(
                     id: uuid::Uuid::new_v4().to_string(),
                     parent_entry_id: None,
                     tunnel_key,
+                    scope_key,
                     public_url,
                     local_target: format!("breakpoint-aborted:{}", rule.name),
                     kind: TrafficKind::Http,
@@ -737,6 +792,7 @@ async fn proxy_http_request(
                     id: id.clone(),
                     parent_entry_id: None,
                     tunnel_key,
+                    scope_key,
                     public_url: public_url.clone(),
                     local_target: target.connect_addr(),
                     kind: TrafficKind::Http,
@@ -777,6 +833,7 @@ async fn proxy_http_request(
                     id: id.clone(),
                     parent_entry_id: None,
                     tunnel_key,
+                    scope_key,
                     public_url: public_url.clone(),
                     local_target: target.connect_addr(),
                     kind: TrafficKind::Http,
@@ -819,76 +876,79 @@ async fn proxy_http_request(
         &final_req_headers,
     );
 
-    let (entry_id, upstream_req): (Option<String>, Request<ProxyBody>) = if let Some(ref store) = inspector {
-        let id = uuid::Uuid::new_v4().to_string();
-        if is_ws {
-            let (parts, body) = req.into_parts();
-            store.record_entry(TrafficEntry {
-                id: id.clone(),
-                parent_entry_id: None,
-                tunnel_key,
-                public_url: public_url.clone(),
-                local_target: target.connect_addr(),
-                kind: TrafficKind::Ws,
-                method: method_str,
-                path: path_str.clone(),
-                query: query_str,
-                status: None,
-                duration_ms: None,
-                started_at_ms,
-                request_headers: captured_req_headers,
-                request_body: None,
-                request_body_skipped: None,
-                response_headers: Vec::new(),
-                response_body: None,
-                response_body_skipped: None,
-                webhook: None,
-                ws_frames: Vec::new(),
-                sse_events: Vec::new(),
-            });
-            (Some(id), Request::from_parts(parts, body.boxed()))
+    let (entry_id, upstream_req): (Option<String>, Request<ProxyBody>) =
+        if capture_enabled && let Some(ref store) = inspector {
+            let id = uuid::Uuid::new_v4().to_string();
+            if is_ws {
+                let (parts, body) = req.into_parts();
+                store.record_entry(TrafficEntry {
+                    id: id.clone(),
+                    parent_entry_id: None,
+                    tunnel_key,
+                    scope_key,
+                    public_url: public_url.clone(),
+                    local_target: target.connect_addr(),
+                    kind: TrafficKind::Ws,
+                    method: method_str,
+                    path: path_str.clone(),
+                    query: query_str,
+                    status: None,
+                    duration_ms: None,
+                    started_at_ms,
+                    request_headers: captured_req_headers,
+                    request_body: None,
+                    request_body_skipped: None,
+                    response_headers: Vec::new(),
+                    response_body: None,
+                    response_body_skipped: None,
+                    webhook: None,
+                    ws_frames: Vec::new(),
+                    sse_events: Vec::new(),
+                });
+                (Some(id), Request::from_parts(parts, body.boxed()))
+            } else {
+                let (parts, body) = req.into_parts();
+                let initial_webhook = store.decode_webhook(&path_str, &captured_req_headers, None);
+                store.record_entry(TrafficEntry {
+                    id: id.clone(),
+                    parent_entry_id: None,
+                    tunnel_key,
+                    scope_key,
+                    public_url: public_url.clone(),
+                    local_target: target.connect_addr(),
+                    kind: TrafficKind::Http,
+                    method: method_str,
+                    path: path_str.clone(),
+                    query: query_str,
+                    status: None,
+                    duration_ms: None,
+                    started_at_ms,
+                    request_headers: captured_req_headers.clone(),
+                    request_body: None,
+                    request_body_skipped: None,
+                    response_headers: Vec::new(),
+                    response_body: None,
+                    response_body_skipped: None,
+                    webhook: initial_webhook,
+                    ws_frames: Vec::new(),
+                    sse_events: Vec::new(),
+                });
+                let tapped_req = TappedRequestBody::new(
+                    body,
+                    Arc::clone(store),
+                    id.clone(),
+                    path_str.clone(),
+                    captured_req_headers,
+                );
+                (
+                    Some(id),
+                    Request::from_parts(parts, box_tapped_request_body(tapped_req)),
+                )
+            }
         } else {
             let (parts, body) = req.into_parts();
-            let initial_webhook = store.decode_webhook(&path_str, &captured_req_headers, None);
-            store.record_entry(TrafficEntry {
-                id: id.clone(),
-                parent_entry_id: None,
-                tunnel_key,
-                public_url: public_url.clone(),
-                local_target: target.connect_addr(),
-                kind: TrafficKind::Http,
-                method: method_str,
-                path: path_str.clone(),
-                query: query_str,
-                status: None,
-                duration_ms: None,
-                started_at_ms,
-                request_headers: captured_req_headers.clone(),
-                request_body: None,
-                request_body_skipped: None,
-                response_headers: Vec::new(),
-                response_body: None,
-                response_body_skipped: None,
-                webhook: initial_webhook,
-                ws_frames: Vec::new(),
-                sse_events: Vec::new(),
-            });
-            let tapped_req = TappedRequestBody::new(
-                body,
-                Arc::clone(store),
-                id.clone(),
-                path_str.clone(),
-                captured_req_headers,
-            );
-            (
-                Some(id),
-                Request::from_parts(parts, box_tapped_request_body(tapped_req)),
-            )
-        }
-    } else {
-        let (parts, body) = req.into_parts();
-        (None, Request::from_parts(parts, body.boxed()))
-    };
+            (None, Request::from_parts(parts, body.boxed()))
+        };
 
     let mut sender = match connect_local_http1(&target).await {
         Ok(sender) => sender,
@@ -955,7 +1015,73 @@ async fn proxy_http_request(
         .iter()
         .any(|(k, v)| k.eq_ignore_ascii_case("content-type") && v.to_ascii_lowercase().contains("text/event-stream"));
 
-    let (parts, body) = upstream_resp.into_parts();
+    let (mut parts, body) = upstream_resp.into_parts();
+
+    // Rewrite embedded local HTTP/HTTPS origins & mixed-content http://<public_host> URLs
+    // in HTML/JSON/CSS responses (bounded to 4 MiB) so local Valet/Herd/Laravel/Vite apps
+    // served over HTTPS tunnels load assets cleanly without `(blocked:mixed-content)`.
+    if target.host_header == HostHeaderMode::Rewrite && !is_sse && should_rewrite_response_body(&parts.headers) {
+        let raw_bytes = match body.collect().await {
+            Ok(collected) => collected.to_bytes(),
+            Err(_) => return Response::from_parts(parts, empty_body()),
+        };
+        let final_bytes = if raw_bytes.len() <= MAX_REWRITE_BODY_BYTES {
+            let encoding = parts
+                .headers
+                .get(CONTENT_ENCODING)
+                .and_then(|v| v.to_str().ok())
+                .map(|s| s.trim().to_ascii_lowercase());
+            let decoded = match encoding.as_deref() {
+                None | Some("") | Some("identity") => Some((raw_bytes.to_vec(), false)),
+                Some(enc) => decompress_for_rewrite(enc, &raw_bytes).map(|b| (b, true)),
+            };
+            if let Some((plain, was_compressed)) = decoded
+                && let Ok(text) = String::from_utf8(plain)
+            {
+                if let Some(rewritten) = rewrite_body_urls(&text, &target, &public_url) {
+                    let bytes = Bytes::from(rewritten.into_bytes());
+                    if was_compressed {
+                        parts.headers.remove(CONTENT_ENCODING);
+                    }
+                    bytes
+                } else {
+                    raw_bytes
+                }
+            } else {
+                raw_bytes
+            }
+        } else {
+            raw_bytes
+        };
+
+        // `full_body(final_bytes)` sends a known-length body; strip `Transfer-Encoding`
+        // so HTTP/1.1 never carries both `Transfer-Encoding: chunked` and `Content-Length`.
+        parts.headers.remove(TRANSFER_ENCODING);
+        if let Ok(len_val) = HeaderValue::from_str(&final_bytes.len().to_string()) {
+            parts.headers.insert(CONTENT_LENGTH, len_val);
+        } else {
+            parts.headers.remove(CONTENT_LENGTH);
+        }
+
+        let updated_headers: Vec<(String, String)> = parts
+            .headers
+            .iter()
+            .map(|(k, v)| (k.as_str().to_owned(), v.to_str().unwrap_or("").to_owned()))
+            .collect();
+        if let (Some(store), Some(id)) = (inspector, entry_id) {
+            let (resp_body_str, resp_skipped) =
+                store.sanitize_body(&path_str, Some(resp_status), &updated_headers, &final_bytes);
+            store.update_entry(&id, |e| {
+                e.status = Some(resp_status);
+                e.duration_ms = Some(timer.elapsed().as_millis() as u64);
+                e.response_headers = updated_headers;
+                e.response_body = resp_body_str;
+                e.response_body_skipped = resp_skipped;
+            });
+        }
+        return Response::from_parts(parts, full_body(final_bytes));
+    }
+
     if let (Some(store), Some(id)) = (inspector, entry_id) {
         store.update_entry(&id, |e| {
             e.status = Some(resp_status);
@@ -970,6 +1096,101 @@ async fn proxy_http_request(
     } else {
         Response::from_parts(parts, body.boxed())
     }
+}
+
+const MAX_REWRITE_BODY_BYTES: usize = 4 * 1024 * 1024;
+
+fn should_rewrite_response_body(headers: &HeaderMap) -> bool {
+    if let Some(len) = headers
+        .get(CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<usize>().ok())
+        && len > MAX_REWRITE_BODY_BYTES
+    {
+        return false;
+    }
+    let ct = headers
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    ct.contains("text/html") || ct.contains("application/json") || ct.contains("+json") || ct.contains("text/css")
+}
+
+fn decompress_for_rewrite(encoding: &str, data: &[u8]) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut out = Vec::new();
+    match encoding {
+        "gzip" => {
+            let dec = flate2::read::GzDecoder::new(data);
+            dec.take((MAX_REWRITE_BODY_BYTES + 1) as u64)
+                .read_to_end(&mut out)
+                .ok()?;
+        }
+        "deflate" => {
+            let dec = flate2::read::ZlibDecoder::new(data);
+            dec.take((MAX_REWRITE_BODY_BYTES + 1) as u64)
+                .read_to_end(&mut out)
+                .ok()?;
+        }
+        "br" => {
+            let dec = brotli::Decompressor::new(data, 4096);
+            dec.take((MAX_REWRITE_BODY_BYTES + 1) as u64)
+                .read_to_end(&mut out)
+                .ok()?;
+        }
+        "zstd" => {
+            let dec = zstd::stream::read::Decoder::new(data).ok()?;
+            dec.take((MAX_REWRITE_BODY_BYTES + 1) as u64)
+                .read_to_end(&mut out)
+                .ok()?;
+        }
+        _ => return None,
+    }
+    (out.len() <= MAX_REWRITE_BODY_BYTES).then_some(out)
+}
+
+pub fn rewrite_body_urls(body: &str, target: &LocalTarget, public_url: &str) -> Option<String> {
+    let public_origin = public_url.trim_end_matches('/');
+    let parsed_pub = Url::parse(public_origin).ok()?;
+    let pub_host = parsed_pub.host_str()?;
+    let pub_authority = match parsed_pub.port() {
+        Some(p) => format!("{pub_host}:{p}"),
+        None => pub_host.to_owned(),
+    };
+    let pub_scheme = parsed_pub.scheme();
+    let escaped_public = format!("{pub_scheme}:\\/\\/{pub_authority}");
+
+    let mut pairs: Vec<(String, String)> = Vec::new();
+    if pub_scheme.eq_ignore_ascii_case("https") {
+        // Fix mixed-content when upstream generated http://<public_host> URLs.
+        pairs.push((format!("http://{pub_authority}"), public_origin.to_owned()));
+        pairs.push((format!("http:\\/\\/{pub_authority}"), escaped_public.clone()));
+    }
+
+    // Rewrite embedded local target URLs (e.g. http://kitchen.test -> https://kitchen.tpl.qd.je).
+    let mut local_authorities = vec![target.authority.clone()];
+    if target.host != target.authority {
+        local_authorities.push(target.host.clone());
+    }
+    for auth in local_authorities {
+        if !auth.eq_ignore_ascii_case(&pub_authority) {
+            pairs.push((format!("https://{auth}"), public_origin.to_owned()));
+            pairs.push((format!("http://{auth}"), public_origin.to_owned()));
+            pairs.push((format!("https:\\/\\/{auth}"), escaped_public.clone()));
+            pairs.push((format!("http:\\/\\/{auth}"), escaped_public.clone()));
+        }
+    }
+
+    let mut out = body.to_owned();
+    let mut changed = false;
+    for (from, to) in pairs {
+        if out.contains(&from) {
+            out = out.replace(&from, &to);
+            changed = true;
+        }
+    }
+    changed.then_some(out)
 }
 
 fn is_websocket_upgrade(headers: &HeaderMap) -> bool {
@@ -1187,7 +1408,73 @@ async fn forward_prepared_http_request(
         .iter()
         .any(|(k, v)| k.eq_ignore_ascii_case("content-type") && v.to_ascii_lowercase().contains("text/event-stream"));
 
-    let (parts, body) = upstream_resp.into_parts();
+    let (mut parts, body) = upstream_resp.into_parts();
+
+    // Rewrite embedded local HTTP/HTTPS origins & mixed-content http://<public_host> URLs
+    // in HTML/JSON/CSS responses (bounded to 4 MiB) so local Valet/Herd/Laravel/Vite apps
+    // served over HTTPS tunnels load assets cleanly without `(blocked:mixed-content)`.
+    if target.host_header == HostHeaderMode::Rewrite && !is_sse && should_rewrite_response_body(&parts.headers) {
+        let raw_bytes = match body.collect().await {
+            Ok(collected) => collected.to_bytes(),
+            Err(_) => return Response::from_parts(parts, empty_body()),
+        };
+        let final_bytes = if raw_bytes.len() <= MAX_REWRITE_BODY_BYTES {
+            let encoding = parts
+                .headers
+                .get(CONTENT_ENCODING)
+                .and_then(|v| v.to_str().ok())
+                .map(|s| s.trim().to_ascii_lowercase());
+            let decoded = match encoding.as_deref() {
+                None | Some("") | Some("identity") => Some((raw_bytes.to_vec(), false)),
+                Some(enc) => decompress_for_rewrite(enc, &raw_bytes).map(|b| (b, true)),
+            };
+            if let Some((plain, was_compressed)) = decoded
+                && let Ok(text) = String::from_utf8(plain)
+            {
+                if let Some(rewritten) = rewrite_body_urls(&text, &target, &public_url) {
+                    let bytes = Bytes::from(rewritten.into_bytes());
+                    if was_compressed {
+                        parts.headers.remove(CONTENT_ENCODING);
+                    }
+                    bytes
+                } else {
+                    raw_bytes
+                }
+            } else {
+                raw_bytes
+            }
+        } else {
+            raw_bytes
+        };
+
+        // `full_body(final_bytes)` sends a known-length body; strip `Transfer-Encoding`
+        // so HTTP/1.1 never carries both `Transfer-Encoding: chunked` and `Content-Length`.
+        parts.headers.remove(TRANSFER_ENCODING);
+        if let Ok(len_val) = HeaderValue::from_str(&final_bytes.len().to_string()) {
+            parts.headers.insert(CONTENT_LENGTH, len_val);
+        } else {
+            parts.headers.remove(CONTENT_LENGTH);
+        }
+
+        let updated_headers: Vec<(String, String)> = parts
+            .headers
+            .iter()
+            .map(|(k, v)| (k.as_str().to_owned(), v.to_str().unwrap_or("").to_owned()))
+            .collect();
+        if let (Some(store), Some(id)) = (inspector, entry_id) {
+            let (resp_body_str, resp_skipped) =
+                store.sanitize_body(&path_str, Some(resp_status), &updated_headers, &final_bytes);
+            store.update_entry(&id, |e| {
+                e.status = Some(resp_status);
+                e.duration_ms = Some(timer.elapsed().as_millis() as u64);
+                e.response_headers = updated_headers;
+                e.response_body = resp_body_str;
+                e.response_body_skipped = resp_skipped;
+            });
+        }
+        return Response::from_parts(parts, full_body(final_bytes));
+    }
+
     if let (Some(store), Some(id)) = (inspector, entry_id) {
         store.update_entry(&id, |e| {
             e.status = Some(resp_status);
@@ -1219,6 +1506,23 @@ fn text_response(status: StatusCode, body: String) -> Response<ProxyBody> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rewrites_local_and_mixed_content_urls_in_html_and_inertia_json() {
+        let target = LocalTarget::parse("http://kitchen.test", false).unwrap();
+        let html = r#"
+            <link rel="stylesheet" href="http://kitchen.test/build/assets/app.css" />
+            <script type="module" src="http://kitchen.tpl.qd.je/build/assets/app.js"></script>
+            <div data-page='{"url":"http:\/\/kitchen.test\/login","api":"http:\/\/kitchen.tpl.qd.je\/api"}'></div>
+        "#;
+        let rewritten = rewrite_body_urls(html, &target, "https://kitchen.tpl.qd.je").expect("should rewrite");
+        assert!(rewritten.contains("https://kitchen.tpl.qd.je/build/assets/app.css"));
+        assert!(rewritten.contains("https://kitchen.tpl.qd.je/build/assets/app.js"));
+        assert!(rewritten.contains(r#"https:\/\/kitchen.tpl.qd.je\/login"#));
+        assert!(rewritten.contains(r#"https:\/\/kitchen.tpl.qd.je\/api"#));
+        assert!(!rewritten.contains("http://kitchen.test"));
+        assert!(!rewritten.contains("http://kitchen.tpl.qd.je"));
+    }
 
     #[test]
     fn rewrites_host_and_custom_request_response_headers() {
@@ -1285,7 +1589,15 @@ mod tests {
                 let t = Arc::clone(&server_target);
                 async move {
                     Ok::<_, Infallible>(
-                        proxy_http_request(req, t, None, "primary".to_owned(), "http://127.0.0.1:1".to_owned()).await,
+                        proxy_http_request(
+                            req,
+                            t,
+                            None,
+                            "primary".to_owned(),
+                            "http:primary".to_owned(),
+                            "http://127.0.0.1:1".to_owned(),
+                        )
+                        .await,
                     )
                 }
             });

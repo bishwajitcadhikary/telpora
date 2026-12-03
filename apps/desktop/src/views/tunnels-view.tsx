@@ -43,13 +43,22 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { AppSelect } from '@/components/app-select';
 import { ConfirmDialog } from '@/components/confirm-dialog';
+import { FilterGroup } from '@/components/filter-group';
 import type { QuickSharePreset } from '@/components/quick-share-dialog';
 import { copyToClipboard, openExternalUrl, pickFolderDialog } from '@/lib/tauri';
+import {
+    entryMatchesTunnel,
+    getTunnelScopeKey,
+    pausedMatchesTunnel,
+} from '@/lib/tunnel-scope';
 import type {
     DiscoveredService,
     ManagedTunnelSnapshot,
+    PausedRequest,
     SavedStaticFolder,
     StartStaticFolderRequest,
+    TrafficEntry,
+    TunnelDetailTab,
 } from '@/lib/types';
 
 type TunnelsTab = 'tunnels' | 'services' | 'static';
@@ -63,11 +72,15 @@ export interface PendingTunnelStart {
 
 interface TunnelsViewProps {
     tunnels: ManagedTunnelSnapshot[];
+    entries: TrafficEntry[];
+    paused: PausedRequest[];
+    pausedCaptureScopes: Set<string>;
     pendingStarts: PendingTunnelStart[];
     services: DiscoveredService[];
     savedFolders: SavedStaticFolder[];
     defaultRegion: string;
     draggingFolder: boolean;
+    onOpenTunnelDetail: (tunnelId: string, initialTab?: TunnelDetailTab) => void;
     onOpenQuickShare: (preset?: QuickSharePreset) => void;
     onShareFolder: (req: string | StartStaticFolderRequest) => Promise<void>;
     onRemoveSavedFolder: (path: string) => Promise<void>;
@@ -119,11 +132,15 @@ function sourceLabel(source: string): string {
 
 export function TunnelsView({
     tunnels,
+    entries,
+    paused,
+    pausedCaptureScopes,
     pendingStarts,
     services,
     savedFolders,
     defaultRegion,
     draggingFolder,
+    onOpenTunnelDetail,
     onOpenQuickShare,
     onShareFolder,
     onRemoveSavedFolder,
@@ -162,13 +179,6 @@ export function TunnelsView({
     const onlineCount = tunnels.filter((t) => t.status === 'connected').length;
     const totalCount = tunnels.length;
     const onlinePct = totalCount > 0 ? Math.round((onlineCount / totalCount) * 100) : 0;
-
-    // Auto-switch to Active Tunnels when a new optimistic start appears from drop/palette
-    useEffect(() => {
-        if (pendingStarts.length > 0) {
-            setActiveTab('tunnels');
-        }
-    }, [pendingStarts.length]);
 
     // Map active tunnel by local_target for instant "Shared" badge on services & folders
     const activeByTarget = useMemo(() => {
@@ -246,7 +256,6 @@ export function TunnelsView({
         if (!path) return;
         setPickingFolder(true);
         try {
-            setActiveTab('tunnels');
             await onShareFolder(path);
         } finally {
             setPickingFolder(false);
@@ -256,7 +265,6 @@ export function TunnelsView({
     async function handleReshareSavedFolder(folder: SavedStaticFolder) {
         setSharingFolderPath(folder.path);
         try {
-            setActiveTab('tunnels');
             await onShareFolder({
                 name: folder.name || null,
                 folder_path: folder.path,
@@ -276,7 +284,6 @@ export function TunnelsView({
     async function handleShare(svc: DiscoveredService) {
         setSharingServiceId(svc.id);
         try {
-            setActiveTab('tunnels');
             await onShareService(svc);
         } finally {
             setSharingServiceId(null);
@@ -453,6 +460,19 @@ export function TunnelsView({
                                     const connected = tunnel.status === 'connected';
                                     const failed = tunnel.status === 'error';
                                     const isStopping = stoppingId === tunnel.id;
+                                    const isTcp = tunnel.kind === 'tcp' || tunnel.kind === 'cli-tcp';
+                                    const isRemoteCloud = tunnel.id.startsWith('cloud:');
+                                    const scopeKey = getTunnelScopeKey(tunnel);
+                                    const tunnelEntries =
+                                        isTcp || isRemoteCloud
+                                            ? []
+                                            : entries.filter((e) => entryMatchesTunnel(e, tunnel));
+                                    const err5xx = tunnelEntries.filter((e) => (e.status ?? 0) >= 500).length;
+                                    const tunnelPaused =
+                                        isTcp || isRemoteCloud
+                                            ? 0
+                                            : paused.filter((p) => pausedMatchesTunnel(p, tunnel)).length;
+                                    const capturePaused = pausedCaptureScopes.has(scopeKey);
 
                                     return (
                                         <div
@@ -461,37 +481,64 @@ export function TunnelsView({
                                                 isStopping ? 'opacity-55' : ''
                                             }`}
                                         >
-                                            <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-muted">
-                                                {tunnel.kind === 'static' ? (
-                                                    <FolderOpen className="size-[18px] text-foreground/75" />
-                                                ) : (
-                                                    <Network className="size-[18px] text-foreground/75" />
-                                                )}
-                                            </div>
-
-                                            <div className="min-w-0 flex-1 basis-[200px]">
-                                                <div className="flex items-center gap-2">
-                                                    <p className="truncate text-sm font-medium text-foreground">
-                                                        {tunnel.name}
-                                                    </p>
-                                                    <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 font-mono text-[10px] uppercase text-muted-foreground">
-                                                        {tunnel.kind}
-                                                    </span>
+                                            <button
+                                                type="button"
+                                                onClick={() => onOpenTunnelDetail(tunnel.id)}
+                                                className="flex min-w-0 flex-1 basis-[220px] items-center gap-3 text-left"
+                                                title={`Open ${tunnel.name} workspace`}
+                                            >
+                                                <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-muted transition-colors group-hover:bg-primary/15">
+                                                    {tunnel.kind === 'static' ? (
+                                                        <FolderOpen className="size-[18px] text-foreground/75" />
+                                                    ) : (
+                                                        <Network className="size-[18px] text-foreground/75" />
+                                                    )}
                                                 </div>
-                                                <p className="selectable mt-0.5 truncate font-mono text-xs text-muted-foreground">
-                                                    {primaryUrl || tunnel.local_target}
-                                                </p>
-                                                {primaryUrl && tunnel.local_target && (
-                                                    <p className="mt-0.5 truncate font-mono text-[10px] text-muted-foreground/70">
-                                                        → {tunnel.local_target}
+
+                                                <div className="min-w-0 flex-1">
+                                                    <div className="flex flex-wrap items-center gap-1.5">
+                                                        <p className="truncate text-sm font-medium text-foreground group-hover:text-primary">
+                                                            {tunnel.name}
+                                                        </p>
+                                                        <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 font-mono text-[10px] uppercase text-muted-foreground">
+                                                            {tunnel.kind}
+                                                        </span>
+                                                        {!isTcp && !isRemoteCloud && tunnelEntries.length > 0 && (
+                                                            <span className="shrink-0 rounded-md bg-muted/80 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                                                                {tunnelEntries.length} req
+                                                            </span>
+                                                        )}
+                                                        {err5xx > 0 && (
+                                                            <span className="shrink-0 rounded-md bg-destructive/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-destructive">
+                                                                {err5xx} 5xx
+                                                            </span>
+                                                        )}
+                                                        {tunnelPaused > 0 && (
+                                                            <span className="shrink-0 rounded-md bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-amber-500">
+                                                                {tunnelPaused} paused
+                                                            </span>
+                                                        )}
+                                                        {capturePaused && (
+                                                            <span className="shrink-0 rounded-md bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-500">
+                                                                Capture paused
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                    <p className="selectable mt-0.5 truncate font-mono text-xs text-muted-foreground">
+                                                        {primaryUrl || tunnel.local_target}
                                                     </p>
-                                                )}
-                                                {tunnel.last_error && (
-                                                    <p className="mt-1 break-words text-xs text-destructive">
-                                                        {tunnel.last_error}
-                                                    </p>
-                                                )}
-                                            </div>
+                                                    {primaryUrl && tunnel.local_target && (
+                                                        <p className="mt-0.5 truncate font-mono text-[10px] text-muted-foreground/70">
+                                                            → {tunnel.local_target}
+                                                        </p>
+                                                    )}
+                                                    {tunnel.last_error && (
+                                                        <p className="mt-1 break-words text-xs text-destructive">
+                                                            {tunnel.last_error}
+                                                        </p>
+                                                    )}
+                                                </div>
+                                            </button>
 
                                             <div className="flex shrink-0 items-center gap-2">
                                                 <span className="hidden rounded-md bg-muted px-2 py-0.5 font-mono text-xs text-muted-foreground sm:inline-flex">
@@ -525,6 +572,16 @@ export function TunnelsView({
                                                     {isStopping ? 'Stopping…' : connected ? 'Online' : tunnel.status}
                                                 </span>
 
+                                                <Button
+                                                    variant="outline"
+                                                    size="sm"
+                                                    onClick={() => onOpenTunnelDetail(tunnel.id)}
+                                                    title={`Open ${tunnel.name} workspace`}
+                                                >
+                                                    <Activity className="size-3.5" />
+                                                    {isTcp || isRemoteCloud ? 'Open' : 'Inspect'}
+                                                </Button>
+
                                                 {primaryUrl && (
                                                     <Button
                                                         variant="ghost"
@@ -555,6 +612,21 @@ export function TunnelsView({
                                                         }
                                                     />
                                                     <DropdownMenuContent align="end">
+                                                        <DropdownMenuItem onClick={() => onOpenTunnelDetail(tunnel.id)}>
+                                                            <Activity className="size-4" />
+                                                            Open Workspace
+                                                        </DropdownMenuItem>
+                                                        {!isTcp && !isRemoteCloud && (
+                                                            <DropdownMenuItem
+                                                                onClick={() =>
+                                                                    onOpenTunnelDetail(tunnel.id, 'intercept')
+                                                                }
+                                                            >
+                                                                <SlidersHorizontal className="size-4" />
+                                                                Breakpoints &amp; Mocks
+                                                            </DropdownMenuItem>
+                                                        )}
+                                                        <DropdownMenuSeparator />
                                                         {primaryUrl && (
                                                             <>
                                                                 <DropdownMenuItem
@@ -642,32 +714,20 @@ export function TunnelsView({
                                 </div>
 
                                 {availableSources.length > 0 && (
-                                    <div className="flex flex-wrap items-center gap-1.5">
-                                        <button
-                                            type="button"
-                                            onClick={() => setSourceFilter('all')}
-                                            className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                                                sourceFilter === 'all'
-                                                    ? 'bg-primary text-primary-foreground'
-                                                    : 'bg-muted text-muted-foreground hover:text-foreground'
-                                            }`}
-                                        >
-                                            All ({services.length})
-                                        </button>
-                                        {availableSources.map((src) => (
-                                            <button
-                                                key={src}
-                                                type="button"
-                                                onClick={() => setSourceFilter(src)}
-                                                className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                                                    sourceFilter === src
-                                                        ? 'bg-primary text-primary-foreground'
-                                                        : 'bg-muted text-muted-foreground hover:text-foreground'
-                                                }`}
-                                            >
-                                                {sourceLabel(src)} ({sourceCounts.get(src) ?? 0})
-                                            </button>
-                                        ))}
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <FilterGroup
+                                            ariaLabel="Filter local services by source"
+                                            value={sourceFilter}
+                                            onValueChange={setSourceFilter}
+                                            items={[
+                                                { id: 'all', label: 'All', count: services.length },
+                                                ...availableSources.map((src) => ({
+                                                    id: src,
+                                                    label: sourceLabel(src),
+                                                    count: sourceCounts.get(src) ?? 0,
+                                                })),
+                                            ]}
+                                        />
                                         {(serviceQuery || sourceFilter !== 'all' || protocolFilter) && (
                                             <button
                                                 type="button"
@@ -801,7 +861,7 @@ export function TunnelsView({
                                                                 }
                                                             >
                                                                 <SlidersHorizontal className="size-4" />
-                                                                Configure options &amp; policies…
+                                                                Configure…
                                                             </DropdownMenuItem>
                                                             <DropdownMenuSeparator />
                                                             <DropdownMenuItem

@@ -37,6 +37,7 @@ interface CommandPaletteProps {
     services: DiscoveredService[];
     entries: TrafficEntry[];
     onNavigate: (view: WorkbenchViewId) => void;
+    onOpenTunnelDetail?: (tunnelId: string) => void;
     onOpenQuickShare: () => void;
     onShareFolder: () => void;
     onShareService: (svc: DiscoveredService) => void;
@@ -52,6 +53,7 @@ export function CommandPalette({
     services,
     entries,
     onNavigate,
+    onOpenTunnelDetail,
     onOpenQuickShare,
     onShareFolder,
     onShareService,
@@ -112,6 +114,16 @@ export function CommandPalette({
         }
 
         for (const t of tunnels) {
+            if (onOpenTunnelDetail) {
+                list.push({
+                    id: `workspace-${t.id}`,
+                    group: 'Active Tunnels',
+                    label: `Inspect Workspace: ${t.name}`,
+                    detail: t.public_urls[0] || t.local_target,
+                    icon: <Activity className="size-3.5 text-brand-accent" />,
+                    run: () => onOpenTunnelDetail(t.id),
+                });
+            }
             const url = t.public_urls[0];
             if (url) {
                 list.push({
@@ -158,7 +170,7 @@ export function CommandPalette({
         }
 
         return list;
-    }, [entries, onCopyUrl, onNavigate, onOpenQuickShare, onReplayEntry, onShareFolder, onShareService, onStopAll, services, tunnels]);
+    }, [entries, onCopyUrl, onNavigate, onOpenQuickShare, onOpenTunnelDetail, onReplayEntry, onShareFolder, onShareService, onStopAll, services, tunnels]);
 
     const filtered = useMemo(() => {
         const needle = query.trim().toLowerCase();

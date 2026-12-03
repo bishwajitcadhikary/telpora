@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -67,6 +67,8 @@ pub struct TrafficEntry {
     pub id: String,
     pub parent_entry_id: Option<String>,
     pub tunnel_key: String,
+    #[serde(default)]
+    pub scope_key: String,
     pub public_url: String,
     pub local_target: String,
     pub kind: TrafficKind,
@@ -87,13 +89,41 @@ pub struct TrafficEntry {
     pub sse_events: Vec<SseEventRecord>,
 }
 
+impl TrafficEntry {
+    pub fn effective_scope(&self) -> &str {
+        if self.scope_key.trim().is_empty() {
+            &self.tunnel_key
+        } else {
+            &self.scope_key
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ActiveTunnelStatus {
     pub tunnel_key: String,
+    #[serde(default)]
+    pub scope_key: String,
     pub kind: String,
     pub public_url: String,
     pub local_target: String,
     pub status: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct TunnelTrafficStats {
+    pub scope_key: String,
+    pub total: usize,
+    pub ok_2xx: usize,
+    pub redirect_3xx: usize,
+    pub client_4xx: usize,
+    pub server_5xx: usize,
+    pub ws_count: usize,
+    pub sse_count: usize,
+    pub avg_latency_ms: Option<u64>,
+    pub paused_count: usize,
+    pub capture_paused: bool,
+    pub last_request_at_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -104,6 +134,8 @@ pub enum InspectorEvent {
     WsFrameAdded { entry_id: String, frame: WsFrameRecord },
     SseEventAdded { entry_id: String, event: SseEventRecord },
     EntriesCleared,
+    TunnelEntriesCleared { tunnel_key: String },
+    CaptureStateChanged { scope_key: String, paused: bool },
     TunnelsUpdated { tunnels: Vec<ActiveTunnelStatus> },
     BreakpointHit { paused: Box<PausedRequest> },
     BreakpointResolved { pause_id: String },
@@ -124,6 +156,7 @@ pub struct InspectorStore {
     decoders: RwLock<DecoderRegistry>,
     entries: RwLock<VecDeque<TrafficEntry>>,
     tunnels: RwLock<Vec<ActiveTunnelStatus>>,
+    paused_capture_scopes: RwLock<HashSet<String>>,
     events_tx: broadcast::Sender<InspectorEvent>,
     pub breakpoints: Arc<BreakpointRegistry>,
     pub mocks: Arc<MockRuleRegistry>,
@@ -138,10 +171,56 @@ impl InspectorStore {
             decoders: RwLock::new(decoders),
             entries: RwLock::new(VecDeque::with_capacity(max_entries.min(512))),
             tunnels: RwLock::new(Vec::new()),
+            paused_capture_scopes: RwLock::new(HashSet::new()),
             events_tx,
             breakpoints: BreakpointRegistry::new(),
             mocks: MockRuleRegistry::new(),
         })
+    }
+
+    pub fn set_capture_paused(&self, scope_key: &str, paused: bool) -> Vec<String> {
+        let trimmed = scope_key.trim().to_owned();
+        if trimmed.is_empty() {
+            return self.list_paused_capture_scopes();
+        }
+        let scopes = if let Ok(mut guard) = self.paused_capture_scopes.write() {
+            if paused {
+                guard.insert(trimmed.clone());
+            } else {
+                guard.remove(&trimmed);
+            }
+            let mut list: Vec<String> = guard.iter().cloned().collect();
+            list.sort();
+            list
+        } else {
+            Vec::new()
+        };
+        let _ = self.events_tx.send(InspectorEvent::CaptureStateChanged {
+            scope_key: trimmed,
+            paused,
+        });
+        scopes
+    }
+
+    pub fn is_capture_paused(&self, tunnel_key: &str, scope_key: &str) -> bool {
+        let Ok(guard) = self.paused_capture_scopes.read() else {
+            return false;
+        };
+        if guard.is_empty() {
+            return false;
+        }
+        guard.contains(tunnel_key) || (!scope_key.is_empty() && guard.contains(scope_key))
+    }
+
+    pub fn list_paused_capture_scopes(&self) -> Vec<String> {
+        self.paused_capture_scopes
+            .read()
+            .map(|g| {
+                let mut v: Vec<String> = g.iter().cloned().collect();
+                v.sort();
+                v
+            })
+            .unwrap_or_default()
     }
 
     pub fn emit_breakpoint_hit(&self, paused: PausedRequest) {
@@ -270,11 +349,45 @@ impl InspectorStore {
         }
     }
 
-    pub fn record_entry(&self, entry: TrafficEntry) {
+    pub fn record_entry(&self, mut entry: TrafficEntry) {
+        if entry.scope_key.trim().is_empty() {
+            entry.scope_key = entry.tunnel_key.clone();
+        }
         if let Ok(mut guard) = self.entries.write() {
             guard.push_front(entry.clone());
-            while guard.len() > self.max_entries {
-                guard.pop_back();
+
+            // Per-tunnel ring-buffer partitioning: enforce `self.max_entries` per tunnel scope
+            // so a noisy frontend tunnel never evicts entries from another tunnel.
+            let target_scope = entry.effective_scope().to_owned();
+            let mut scope_count = 0_usize;
+            let mut idx_to_remove: Option<usize> = None;
+            for (idx, item) in guard.iter().enumerate() {
+                if item.effective_scope() == target_scope {
+                    scope_count += 1;
+                    if scope_count > self.max_entries {
+                        idx_to_remove = Some(idx);
+                    }
+                }
+            }
+            if let Some(idx) = idx_to_remove {
+                guard.remove(idx);
+            }
+
+            // Global ceiling prevents unbounded memory across many stopped/historical tunnels.
+            let global_cap = self.max_entries.saturating_mul(5).min(5_000).max(self.max_entries);
+            while guard.len() > global_cap {
+                // Evict oldest entry from the largest scope bucket.
+                let mut counts: HashMap<String, usize> = HashMap::new();
+                for item in guard.iter() {
+                    *counts.entry(item.effective_scope().to_owned()).or_insert(0) += 1;
+                }
+                if let Some((largest_scope, _)) = counts.into_iter().max_by_key(|(_, c)| *c)
+                    && let Some(pos) = guard.iter().rposition(|item| item.effective_scope() == largest_scope)
+                {
+                    guard.remove(pos);
+                } else {
+                    guard.pop_back();
+                }
             }
         }
         let _ = self
@@ -370,6 +483,7 @@ impl InspectorStore {
                 if let Some(ref tunnel) = filter.tunnel
                     && !tunnel.is_empty()
                     && entry.tunnel_key != *tunnel
+                    && entry.effective_scope() != *tunnel
                 {
                     return false;
                 }
@@ -449,6 +563,90 @@ impl InspectorStore {
         }
         let _ = self.events_tx.send(InspectorEvent::EntriesCleared);
     }
+
+    pub fn clear_tunnel(&self, tunnel_or_scope: &str) {
+        let target = tunnel_or_scope.trim();
+        if target.is_empty() {
+            self.clear();
+            return;
+        }
+        if let Ok(mut guard) = self.entries.write() {
+            guard.retain(|e| e.tunnel_key != target && e.effective_scope() != target);
+        }
+        let _ = self.events_tx.send(InspectorEvent::TunnelEntriesCleared {
+            tunnel_key: target.to_owned(),
+        });
+    }
+
+    pub fn tunnel_stats(&self) -> HashMap<String, TunnelTrafficStats> {
+        let mut stats: HashMap<String, TunnelTrafficStats> = HashMap::new();
+        let mut latency_acc: HashMap<String, (u64, u64)> = HashMap::new();
+
+        if let Ok(guard) = self.entries.read() {
+            for entry in guard.iter() {
+                let scope = entry.effective_scope().to_owned();
+                let st = stats.entry(scope.clone()).or_insert_with(|| TunnelTrafficStats {
+                    scope_key: scope.clone(),
+                    ..TunnelTrafficStats::default()
+                });
+                st.total += 1;
+                if st.last_request_at_ms.is_none_or(|prev| entry.started_at_ms > prev) {
+                    st.last_request_at_ms = Some(entry.started_at_ms);
+                }
+                match entry.kind {
+                    TrafficKind::Ws => st.ws_count += 1,
+                    TrafficKind::Sse => st.sse_count += 1,
+                    TrafficKind::Http => {}
+                }
+                if let Some(code) = entry.status {
+                    match code {
+                        200..=299 => st.ok_2xx += 1,
+                        300..=399 => st.redirect_3xx += 1,
+                        400..=499 => st.client_4xx += 1,
+                        500..=599 => st.server_5xx += 1,
+                        _ => {}
+                    }
+                }
+                if let Some(ms) = entry.duration_ms {
+                    let acc = latency_acc.entry(scope).or_insert((0, 0));
+                    acc.0 = acc.0.saturating_add(ms);
+                    acc.1 += 1;
+                }
+            }
+        }
+
+        for paused in self.breakpoints.list_paused() {
+            let scope = if paused.scope_key.trim().is_empty() {
+                paused.tunnel_key.clone()
+            } else {
+                paused.scope_key.clone()
+            };
+            let st = stats.entry(scope.clone()).or_insert_with(|| TunnelTrafficStats {
+                scope_key: scope,
+                ..TunnelTrafficStats::default()
+            });
+            st.paused_count += 1;
+        }
+
+        let paused_scopes = self.list_paused_capture_scopes();
+        for scope in paused_scopes {
+            let st = stats.entry(scope.clone()).or_insert_with(|| TunnelTrafficStats {
+                scope_key: scope,
+                ..TunnelTrafficStats::default()
+            });
+            st.capture_paused = true;
+        }
+
+        for (scope, (sum, cnt)) in latency_acc {
+            if cnt > 0
+                && let Some(st) = stats.get_mut(&scope)
+            {
+                st.avg_latency_ms = Some(sum / cnt);
+            }
+        }
+
+        stats
+    }
 }
 
 pub fn now_millis() -> u64 {
@@ -506,6 +704,7 @@ mod tests {
             id: id.into(),
             parent_entry_id: None,
             tunnel_key: "primary".into(),
+            scope_key: "primary".into(),
             public_url: "https://demo.telpora.io".into(),
             local_target: "127.0.0.1:3000".into(),
             kind,
@@ -647,5 +846,88 @@ mod tests {
         );
         assert!(skipped.is_none());
         assert_eq!(body.as_deref(), Some(std::str::from_utf8(plain).unwrap()));
+    }
+
+    fn make_scoped_entry(id: &str, tunnel_key: &str, scope_key: &str, status: u16, duration_ms: u64) -> TrafficEntry {
+        let mut entry = make_entry(id, "GET", &format!("/{id}"), Some(status), TrafficKind::Http);
+        entry.tunnel_key = tunnel_key.to_owned();
+        entry.scope_key = scope_key.to_owned();
+        entry.duration_ms = Some(duration_ms);
+        entry
+    }
+
+    #[test]
+    fn per_tunnel_ring_buffer_isolates_noisy_tunnels_and_clears_scoped() {
+        let store = InspectorStore::new(10, SkipBodyLogConfig::default(), DecoderRegistry::load_default());
+
+        // Tunnel B logs 2 entries.
+        store.record_entry(make_scoped_entry("b1", "http-b-1", "http:b", 200, 10));
+        store.record_entry(make_scoped_entry("b2", "http-b-1", "http:b", 500, 30));
+
+        // Tunnel A floods 15 entries (per-tunnel cap is 10).
+        for i in 1..=15 {
+            store.record_entry(make_scoped_entry(&format!("a{i}"), "http-a-1", "http:a", 200, 20));
+        }
+
+        // Tunnel A kept its newest 10 entries; Tunnel B was completely preserved!
+        let a_entries = store.list_entries(&EntryFilter {
+            tunnel: Some("http:a".into()),
+            ..Default::default()
+        });
+        assert_eq!(a_entries.len(), 10);
+        assert_eq!(a_entries[0].id, "a15");
+        assert_eq!(a_entries[9].id, "a6");
+
+        let b_entries = store.list_entries(&EntryFilter {
+            tunnel: Some("http:b".into()),
+            ..Default::default()
+        });
+        assert_eq!(b_entries.len(), 2);
+
+        // Per-tunnel clear removes only Tunnel A and preserves Tunnel B.
+        store.clear_tunnel("http:a");
+        assert!(
+            store
+                .list_entries(&EntryFilter {
+                    tunnel: Some("http:a".into()),
+                    ..Default::default()
+                })
+                .is_empty()
+        );
+        assert_eq!(
+            store
+                .list_entries(&EntryFilter {
+                    tunnel: Some("http:b".into()),
+                    ..Default::default()
+                })
+                .len(),
+            2
+        );
+    }
+
+    #[test]
+    fn capture_pause_and_tunnel_stats_work_per_scope() {
+        let store = InspectorStore::new(20, SkipBodyLogConfig::default(), DecoderRegistry::load_default());
+        store.record_entry(make_scoped_entry("k1", "http-k-1", "http:kitchen", 200, 10));
+        store.record_entry(make_scoped_entry("k2", "http-k-1", "http:kitchen", 404, 30));
+        store.record_entry(make_scoped_entry("k3", "http-k-1", "http:kitchen", 502, 50));
+
+        assert!(!store.is_capture_paused("http-k-1", "http:kitchen"));
+        store.set_capture_paused("http:kitchen", true);
+        assert!(store.is_capture_paused("http-k-1", "http:kitchen"));
+        assert!(!store.is_capture_paused("http-other", "http:other"));
+        assert_eq!(store.list_paused_capture_scopes(), vec!["http:kitchen".to_owned()]);
+
+        let stats = store.tunnel_stats();
+        let k = stats.get("http:kitchen").expect("kitchen stats missing");
+        assert_eq!(k.total, 3);
+        assert_eq!(k.ok_2xx, 1);
+        assert_eq!(k.client_4xx, 1);
+        assert_eq!(k.server_5xx, 1);
+        assert_eq!(k.avg_latency_ms, Some(30));
+        assert!(k.capture_paused);
+
+        store.set_capture_paused("http:kitchen", false);
+        assert!(!store.is_capture_paused("http-k-1", "http:kitchen"));
     }
 }

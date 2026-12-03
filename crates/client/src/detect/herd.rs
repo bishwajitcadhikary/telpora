@@ -59,6 +59,15 @@ pub fn read_valet_tld(config_path: &Path) -> String {
         .unwrap_or_else(default_tld)
 }
 
+pub fn read_valet_config(config_path: &Path) -> Option<(String, Vec<PathBuf>)> {
+    let raw = std::fs::read_to_string(config_path).ok()?;
+    let cfg: ValetConfig = serde_json::from_str(&raw).ok()?;
+    let tld = cfg.tld.trim_start_matches('.').to_ascii_lowercase();
+    let tld = if tld.is_empty() { default_tld() } else { tld };
+    let paths = cfg.paths.into_iter().map(PathBuf::from).collect();
+    Some((tld, paths))
+}
+
 pub fn detect_from_config(cwd: &Path, config_path: &Path, certs_dir: &Path) -> Option<DetectedHerdSite> {
     let raw = std::fs::read_to_string(config_path).ok()?;
     let cfg: ValetConfig = serde_json::from_str(&raw).ok()?;

@@ -296,6 +296,7 @@ pub async fn run_share(control_url_override: Option<&str>, opts: ShareOptions) -
     routing.insert(
         "primary".to_owned(),
         TunnelRouteTable {
+            scope_key: "primary".to_owned(),
             default_target: local_target,
             path_routes: route_targets,
         },
@@ -789,6 +790,7 @@ async fn run_single_session(
                 public_url_map.insert(tunnel_key.clone(), public_url.clone());
                 status_list.push(ActiveTunnelStatus {
                     tunnel_key: tunnel_key.clone(),
+                    scope_key: tunnel_key.clone(),
                     kind: "http".to_owned(),
                     public_url: public_url.clone(),
                     local_target: local_target.clone(),
@@ -805,6 +807,7 @@ async fn run_single_session(
                 public_url_map.insert(tunnel_key.clone(), addr_str.clone());
                 status_list.push(ActiveTunnelStatus {
                     tunnel_key: tunnel_key.clone(),
+                    scope_key: tunnel_key.clone(),
                     kind: "tcp".to_owned(),
                     public_url: addr_str,
                     local_target: local_target.clone(),

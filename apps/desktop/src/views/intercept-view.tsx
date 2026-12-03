@@ -1,5 +1,19 @@
-import { Edit3, Loader2, PauseCircle, Play, Plus, Send, ShieldAlert, Trash2, Wrench } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import {
+    ArrowUpRight,
+    ChevronDown,
+    ChevronRight,
+    Edit3,
+    Globe,
+    Loader2,
+    PauseCircle,
+    Play,
+    Plus,
+    Send,
+    ShieldAlert,
+    Trash2,
+    Wrench,
+} from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { Badge } from '@telpora/ui/badge';
 import { Button } from '@telpora/ui/button';
@@ -12,6 +26,7 @@ import { UnderlineTabs } from '@telpora/ui/underline-tabs';
 import { AppSelect } from '@/components/app-select';
 import { CodeEditor, type CodeLanguage, detectCodeLanguage } from '@/components/code-editor';
 import { ConfirmDialog } from '@/components/confirm-dialog';
+import { FilterGroup } from '@/components/filter-group';
 import {
     HeaderKvEditor,
     type KeyValueRow,
@@ -30,11 +45,27 @@ import {
     mocksList,
     mocksUpsert,
 } from '@/lib/tauri';
-import type { BreakpointRule, MockRule, PausedRequest } from '@/lib/types';
+import {
+    formatScopeLabel,
+    getTunnelScopeKey,
+    pausedMatchesScope,
+    ruleMatchesScope,
+} from '@/lib/tunnel-scope';
+import type {
+    BreakpointRule,
+    ManagedTunnelSnapshot,
+    MockRule,
+    PausedRequest,
+    TunnelScopeContext,
+} from '@/lib/types';
 
 interface InterceptViewProps {
     pausedFromEvents: PausedRequest[];
     onPausedChanged: (paused: PausedRequest[]) => void;
+    embedded?: boolean;
+    tunnelScope?: TunnelScopeContext;
+    tunnels?: ManagedTunnelSnapshot[];
+    onOpenTunnelDetail?: (tunnelId: string) => void;
 }
 
 const RULE_METHOD_OPTIONS = [
@@ -70,16 +101,27 @@ const BODY_LANG_OPTIONS = [
     { value: 'text', label: 'Plain Text' },
 ];
 
-export function InterceptView({ pausedFromEvents, onPausedChanged }: InterceptViewProps) {
+export function InterceptView({
+    pausedFromEvents,
+    onPausedChanged,
+    embedded = false,
+    tunnelScope,
+    tunnels = [],
+    onOpenTunnelDetail,
+}: InterceptViewProps) {
     const [tab, setTab] = useState<'breakpoints' | 'mocks'>('breakpoints');
     const [bpRules, setBpRules] = useState<BreakpointRule[]>([]);
     const [mockRules, setMockRules] = useState<MockRule[]>([]);
     const [busyAction, setBusyAction] = useState<string | null>(null);
+    const [scopeFilter, setScopeFilter] = useState<string>('all'); // 'all' | 'global' | scopeKey
+    const [showInheritedBp, setShowInheritedBp] = useState(false);
+    const [showInheritedMocks, setShowInheritedMocks] = useState(false);
 
     // New Breakpoint form
     const [bpName, setBpName] = useState('');
     const [bpMethod, setBpMethod] = useState('ANY');
     const [bpPath, setBpPath] = useState('/webhooks/*');
+    const [bpTargetScope, setBpTargetScope] = useState<string>('');
 
     // Active Paused Request Editor
     const [activePauseId, setActivePauseId] = useState<string | null>(null);
@@ -103,6 +145,7 @@ export function InterceptView({ pausedFromEvents, onPausedChanged }: InterceptVi
     const [mName, setMName] = useState('');
     const [mMethod, setMMethod] = useState('ANY');
     const [mPath, setMPath] = useState('/api/mock/*');
+    const [mTargetScope, setMTargetScope] = useState<string>('');
     const [mStatus, setMStatus] = useState('200');
     const [mDelay, setMDelay] = useState('0');
     const [mHeaderRows, setMHeaderRows] = useState<KeyValueRow[]>([
@@ -127,8 +170,90 @@ export function InterceptView({ pausedFromEvents, onPausedChanged }: InterceptVi
         void loadAll();
     }, [loadAll]);
 
+    const httpTunnels = useMemo(
+        () => tunnels.filter((t) => t.kind !== 'tcp' && t.kind !== 'cli-tcp' && !t.id.startsWith('cloud:')),
+        [tunnels],
+    );
+
+    const targetScopeOptions = useMemo(() => {
+        const opts = [{ value: '', label: 'Global (All Tunnels)' }];
+        const seen = new Set<string>();
+        for (const t of httpTunnels) {
+            const sk = getTunnelScopeKey(t);
+            if (!seen.has(sk)) {
+                seen.add(sk);
+                opts.push({ value: sk, label: t.name });
+            }
+        }
+        return opts;
+    }, [httpTunnels]);
+
+    const visiblePaused = useMemo(() => {
+        if (tunnelScope) {
+            return pausedFromEvents.filter((p) => pausedMatchesScope(p, tunnelScope));
+        }
+        if (scopeFilter === 'all' || scopeFilter === 'global') return pausedFromEvents;
+        const matchedTunnel = httpTunnels.find((t) => getTunnelScopeKey(t) === scopeFilter);
+        return pausedFromEvents.filter((p) =>
+            pausedMatchesScope(p, {
+                scopeKey: scopeFilter,
+                tunnelKeys: matchedTunnel?.tunnel_keys ?? [],
+            }),
+        );
+    }, [httpTunnels, pausedFromEvents, scopeFilter, tunnelScope]);
+
+    const { visibleBpRules, inheritedGlobalBpRules } = useMemo(() => {
+        if (tunnelScope) {
+            return {
+                visibleBpRules: bpRules.filter((r) => ruleMatchesScope(r.tunnel_key, tunnelScope)),
+                inheritedGlobalBpRules: bpRules.filter((r) => !r.tunnel_key),
+            };
+        }
+        if (scopeFilter === 'global') {
+            return { visibleBpRules: bpRules.filter((r) => !r.tunnel_key), inheritedGlobalBpRules: [] };
+        }
+        if (scopeFilter !== 'all') {
+            const matchedTunnel = httpTunnels.find((t) => getTunnelScopeKey(t) === scopeFilter);
+            return {
+                visibleBpRules: bpRules.filter((r) =>
+                    ruleMatchesScope(r.tunnel_key, {
+                        scopeKey: scopeFilter,
+                        tunnelKeys: matchedTunnel?.tunnel_keys ?? [],
+                    }),
+                ),
+                inheritedGlobalBpRules: bpRules.filter((r) => !r.tunnel_key),
+            };
+        }
+        return { visibleBpRules: bpRules, inheritedGlobalBpRules: [] };
+    }, [bpRules, httpTunnels, scopeFilter, tunnelScope]);
+
+    const { visibleMockRules, inheritedGlobalMockRules } = useMemo(() => {
+        if (tunnelScope) {
+            return {
+                visibleMockRules: mockRules.filter((r) => ruleMatchesScope(r.tunnel_key, tunnelScope)),
+                inheritedGlobalMockRules: mockRules.filter((r) => !r.tunnel_key),
+            };
+        }
+        if (scopeFilter === 'global') {
+            return { visibleMockRules: mockRules.filter((r) => !r.tunnel_key), inheritedGlobalMockRules: [] };
+        }
+        if (scopeFilter !== 'all') {
+            const matchedTunnel = httpTunnels.find((t) => getTunnelScopeKey(t) === scopeFilter);
+            return {
+                visibleMockRules: mockRules.filter((r) =>
+                    ruleMatchesScope(r.tunnel_key, {
+                        scopeKey: scopeFilter,
+                        tunnelKeys: matchedTunnel?.tunnel_keys ?? [],
+                    }),
+                ),
+                inheritedGlobalMockRules: mockRules.filter((r) => !r.tunnel_key),
+            };
+        }
+        return { visibleMockRules: mockRules, inheritedGlobalMockRules: [] };
+    }, [httpTunnels, mockRules, scopeFilter, tunnelScope]);
+
     const selectedPause =
-        pausedFromEvents.find((p) => p.id === activePauseId) ?? pausedFromEvents[0] ?? null;
+        visiblePaused.find((p) => p.id === activePauseId) ?? visiblePaused[0] ?? null;
 
     useEffect(() => {
         if (selectedPause) {
@@ -146,13 +271,16 @@ export function InterceptView({ pausedFromEvents, onPausedChanged }: InterceptVi
         if (!bpPath.trim()) return;
         setBusyAction('add-bp');
         try {
+            const resolvedScope = tunnelScope
+                ? tunnelScope.scopeKey
+                : bpTargetScope.trim() || (scopeFilter !== 'all' && scopeFilter !== 'global' ? scopeFilter : null);
             await breakpointsUpsert({
                 id: '',
                 name: bpName.trim() || `${bpMethod} ${bpPath}`,
                 enabled: true,
                 method: bpMethod === 'ANY' ? null : bpMethod,
                 path_pattern: bpPath.trim(),
-                tunnel_key: null,
+                tunnel_key: resolvedScope,
             });
             setBpName('');
             await loadAll();
@@ -235,6 +363,7 @@ export function InterceptView({ pausedFromEvents, onPausedChanged }: InterceptVi
         setMName('');
         setMMethod('ANY');
         setMPath('/api/mock/*');
+        setMTargetScope('');
         setMStatus('200');
         setMDelay('0');
         setMHeaderRows([{ id: 'm-ct', enabled: true, key: 'Content-Type', value: 'application/json' }]);
@@ -247,6 +376,7 @@ export function InterceptView({ pausedFromEvents, onPausedChanged }: InterceptVi
         setMName(rule.name);
         setMMethod(rule.method ?? 'ANY');
         setMPath(rule.path_pattern);
+        setMTargetScope(rule.tunnel_key ?? '');
         setMStatus(String(rule.status));
         setMDelay(String(rule.delay_ms));
         setMHeaderRows(pairsToRows(rule.headers));
@@ -260,13 +390,16 @@ export function InterceptView({ pausedFromEvents, onPausedChanged }: InterceptVi
         setBusyAction('save-mock');
         try {
             const hdrs = rowsToPairs(mHeaderRows);
+            const resolvedScope = tunnelScope
+                ? tunnelScope.scopeKey
+                : mTargetScope.trim() || (scopeFilter !== 'all' && scopeFilter !== 'global' ? scopeFilter : null);
             await mocksUpsert({
                 id: editingMockId,
                 name: mName.trim() || `${mMethod} ${mPath}`,
                 enabled: true,
                 method: mMethod === 'ANY' ? null : mMethod,
                 path_pattern: mPath.trim(),
-                tunnel_key: null,
+                tunnel_key: resolvedScope,
                 status: Number.parseInt(mStatus, 10) || 200,
                 headers: hdrs.length > 0 ? hdrs : [['content-type', 'application/json']],
                 body: mBody,
@@ -297,18 +430,57 @@ export function InterceptView({ pausedFromEvents, onPausedChanged }: InterceptVi
         }
     }
 
-    const pauseOptions = pausedFromEvents.map((p) => ({
+    const pauseOptions = visiblePaused.map((p) => ({
         value: p.id,
         label: `${p.method} ${p.path}`,
         description: p.rule_name,
     }));
 
+    const selectedScopeTunnel = useMemo(
+        () => httpTunnels.find((t) => getTunnelScopeKey(t) === scopeFilter) ?? null,
+        [httpTunnels, scopeFilter],
+    );
+
     return (
-        <div>
-            <PageHeader
-                title="Intercept"
-                description="Pause live inbound HTTP requests mid-flight to inspect or mutate headers, query params, and payloads, or serve local mock responses."
-            />
+        <div className={embedded ? 'h-full overflow-y-auto py-1 pr-1' : undefined}>
+            {!embedded && (
+                <PageHeader
+                    title="Intercept · All Tunnels"
+                    description="Manage live breakpoints and local mock rules globally or scoped to individual tunnels. Tunnel-scoped rules take priority over global rules."
+                />
+            )}
+
+            {!embedded && (
+                <div className="mb-4 flex flex-wrap items-center gap-2 rounded-2xl bg-card px-3.5 py-2.5">
+                    <span className="text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
+                        Scope
+                    </span>
+                    <FilterGroup
+                        ariaLabel="Filter rules by tunnel scope"
+                        value={scopeFilter}
+                        onValueChange={setScopeFilter}
+                        items={[
+                            { id: 'all', label: 'All Rules' },
+                            { id: 'global', label: 'Global Only', icon: <Globe className="size-3" /> },
+                            ...httpTunnels.map((t) => ({
+                                id: getTunnelScopeKey(t),
+                                label: t.name,
+                            })),
+                        ]}
+                    />
+                    {selectedScopeTunnel && onOpenTunnelDetail && (
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            className="ml-auto h-7 gap-1 px-2 text-xs text-primary"
+                            onClick={() => onOpenTunnelDetail(selectedScopeTunnel.id)}
+                        >
+                            Open {selectedScopeTunnel.name} Workspace
+                            <ArrowUpRight className="size-3.5" />
+                        </Button>
+                    )}
+                </div>
+            )}
 
             <UnderlineTabs
                 className="mb-6"
@@ -319,13 +491,13 @@ export function InterceptView({ pausedFromEvents, onPausedChanged }: InterceptVi
                         key: 'breakpoints',
                         label: 'Breakpoints',
                         icon: <PauseCircle className="size-4" />,
-                        count: pausedFromEvents.length > 0 ? pausedFromEvents.length : bpRules.length,
+                        count: visiblePaused.length > 0 ? visiblePaused.length : visibleBpRules.length,
                     },
                     {
                         key: 'mocks',
                         label: 'Mock Rules',
                         icon: <Wrench className="size-4" />,
-                        count: mockRules.length,
+                        count: visibleMockRules.length,
                     },
                 ]}
             />
@@ -344,10 +516,11 @@ export function InterceptView({ pausedFromEvents, onPausedChanged }: InterceptVi
                                         </CardTitle>
                                     </div>
                                     <CardDescription className="truncate font-mono text-[11px]">
-                                        Rule: {selectedPause.rule_name} · Tunnel: {selectedPause.tunnel_key}
+                                        Rule: {selectedPause.rule_name} · Tunnel:{' '}
+                                        {formatScopeLabel(selectedPause.scope_key ?? selectedPause.tunnel_key, tunnels)}
                                     </CardDescription>
                                 </div>
-                                {pausedFromEvents.length > 1 && (
+                                {visiblePaused.length > 1 && (
                                     <AppSelect
                                         size="sm"
                                         value={selectedPause.id}
@@ -518,13 +691,22 @@ export function InterceptView({ pausedFromEvents, onPausedChanged }: InterceptVi
 
                     {/* Create Breakpoint Rule */}
                     <Card>
-                        <CardHeader>
+                        <CardHeader className="flex flex-wrap items-center justify-between gap-2">
                             <div>
-                                <CardTitle>Breakpoint Rules</CardTitle>
+                                <CardTitle>
+                                    {tunnelScope ? `${tunnelScope.label} Breakpoint Rules` : 'Breakpoint Rules'}
+                                </CardTitle>
                                 <CardDescription>
-                                    Matching inbound requests pause up to 120s for live inspection &amp; mutation.
+                                    {tunnelScope
+                                        ? `Rules added here apply only to "${tunnelScope.label}" and automatically re-attach on restart.`
+                                        : 'Matching inbound requests pause up to 120s for live inspection & mutation.'}
                                 </CardDescription>
                             </div>
+                            {tunnelScope && (
+                                <Badge variant="secondary" className="font-mono text-[10px]">
+                                    Scope: {tunnelScope.scopeKey}
+                                </Badge>
+                            )}
                         </CardHeader>
                         <CardContent className="space-y-4">
                             <div className="flex flex-wrap items-center gap-2">
@@ -547,6 +729,15 @@ export function InterceptView({ pausedFromEvents, onPausedChanged }: InterceptVi
                                     onChange={(e) => setBpPath(e.target.value)}
                                     className="min-w-[160px] flex-1 font-mono"
                                 />
+                                {!tunnelScope && (
+                                    <AppSelect
+                                        value={bpTargetScope}
+                                        onValueChange={setBpTargetScope}
+                                        options={targetScopeOptions}
+                                        className="w-44"
+                                        aria-label="Breakpoint target tunnel scope"
+                                    />
+                                )}
                                 <Button
                                     variant="default"
                                     size="default"
@@ -562,13 +753,15 @@ export function InterceptView({ pausedFromEvents, onPausedChanged }: InterceptVi
                                 </Button>
                             </div>
 
-                            {bpRules.length === 0 ? (
+                            {visibleBpRules.length === 0 ? (
                                 <p className="py-6 text-center text-xs text-muted-foreground">
-                                    No breakpoint rules configured.
+                                    {tunnelScope
+                                        ? `No tunnel-specific breakpoint rules for "${tunnelScope.label}".`
+                                        : 'No breakpoint rules configured.'}
                                 </p>
                             ) : (
                                 <div className="divide-y divide-border/60 rounded-xl border border-border/70">
-                                    {bpRules.map((rule) => (
+                                    {visibleBpRules.map((rule) => (
                                         <div
                                             key={rule.id}
                                             className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5"
@@ -584,6 +777,14 @@ export function InterceptView({ pausedFromEvents, onPausedChanged }: InterceptVi
                                                 <Badge variant="outline" className="font-mono text-[10px]">
                                                     {rule.method ?? 'ANY'} {rule.path_pattern}
                                                 </Badge>
+                                                {!tunnelScope && (
+                                                    <Badge
+                                                        variant={rule.tunnel_key ? 'default' : 'secondary'}
+                                                        className="text-[10px]"
+                                                    >
+                                                        {formatScopeLabel(rule.tunnel_key, tunnels)}
+                                                    </Badge>
+                                                )}
                                             </div>
                                             <Button
                                                 variant="ghost"
@@ -597,6 +798,64 @@ export function InterceptView({ pausedFromEvents, onPausedChanged }: InterceptVi
                                     ))}
                                 </div>
                             )}
+
+                            {inheritedGlobalBpRules.length > 0 && (
+                                <div className="rounded-xl border border-dashed border-border/80 bg-muted/20">
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowInheritedBp((v) => !v)}
+                                        className="flex w-full items-center justify-between px-3.5 py-2 text-xs font-medium text-muted-foreground hover:text-foreground"
+                                    >
+                                        <span className="flex items-center gap-1.5">
+                                            {showInheritedBp ? (
+                                                <ChevronDown className="size-3.5" />
+                                            ) : (
+                                                <ChevronRight className="size-3.5" />
+                                            )}
+                                            Inherited Global Breakpoints ({inheritedGlobalBpRules.length})
+                                        </span>
+                                        <span className="text-[10px] font-normal">
+                                            Apply across all tunnels unless overridden
+                                        </span>
+                                    </button>
+                                    {showInheritedBp && (
+                                        <div className="divide-y divide-border/50 border-t border-border/60">
+                                            {inheritedGlobalBpRules.map((rule) => (
+                                                <div
+                                                    key={rule.id}
+                                                    className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2"
+                                                >
+                                                    <div className="flex min-w-0 flex-wrap items-center gap-2">
+                                                        <Switch
+                                                            checked={rule.enabled}
+                                                            onCheckedChange={(checked) =>
+                                                                void handleToggleBreakpoint(rule, checked)
+                                                            }
+                                                        />
+                                                        <span className="truncate text-xs text-foreground">
+                                                            {rule.name}
+                                                        </span>
+                                                        <Badge variant="outline" className="font-mono text-[10px]">
+                                                            {rule.method ?? 'ANY'} {rule.path_pattern}
+                                                        </Badge>
+                                                        <Badge variant="secondary" className="text-[10px]">
+                                                            Global
+                                                        </Badge>
+                                                    </div>
+                                                    <Button
+                                                        variant="ghost"
+                                                        size="icon-sm"
+                                                        aria-label={`Delete ${rule.name}`}
+                                                        onClick={() => setConfirmDeleteBp(rule)}
+                                                    >
+                                                        <Trash2 className="size-3.5 text-muted-foreground hover:text-destructive" />
+                                                    </Button>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+                            )}
                         </CardContent>
                     </Card>
                 </div>
@@ -608,18 +867,30 @@ export function InterceptView({ pausedFromEvents, onPausedChanged }: InterceptVi
                         <CardHeader className="flex flex-wrap items-center justify-between gap-2">
                             <div>
                                 <CardTitle>
-                                    {editingMockId ? 'Edit Local Mock Rule' : 'Create Local Mock Rule'}
+                                    {editingMockId
+                                        ? 'Edit Local Mock Rule'
+                                        : tunnelScope
+                                          ? `Create Mock Rule for ${tunnelScope.label}`
+                                          : 'Create Local Mock Rule'}
                                 </CardTitle>
                                 <CardDescription>
-                                    Short-circuit matching requests before dialing localhost — ideal for testing webhook
-                                    consumers even while your app is stopped.
+                                    {tunnelScope
+                                        ? `Short-circuit matching requests on "${tunnelScope.label}" before dialing localhost.`
+                                        : 'Short-circuit matching requests before dialing localhost — ideal for testing webhook consumers even while your app is stopped.'}
                                 </CardDescription>
                             </div>
-                            {editingMockId && (
-                                <Button variant="outline" size="sm" onClick={resetMockForm}>
-                                    Cancel Edit
-                                </Button>
-                            )}
+                            <div className="flex items-center gap-2">
+                                {tunnelScope && (
+                                    <Badge variant="secondary" className="font-mono text-[10px]">
+                                        Scope: {tunnelScope.scopeKey}
+                                    </Badge>
+                                )}
+                                {editingMockId && (
+                                    <Button variant="outline" size="sm" onClick={resetMockForm}>
+                                        Cancel Edit
+                                    </Button>
+                                )}
+                            </div>
                         </CardHeader>
                         <CardContent className="space-y-3.5">
                             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-12">
@@ -663,6 +934,20 @@ export function InterceptView({ pausedFromEvents, onPausedChanged }: InterceptVi
                                     title="Simulated latency (ms)"
                                 />
                             </div>
+
+                            {!tunnelScope && (
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <span className="text-xs text-muted-foreground">Target Tunnel:</span>
+                                    <AppSelect
+                                        size="sm"
+                                        value={mTargetScope}
+                                        onValueChange={setMTargetScope}
+                                        options={targetScopeOptions}
+                                        className="w-56"
+                                        aria-label="Mock rule target tunnel scope"
+                                    />
+                                </div>
+                            )}
 
                             <HeaderKvEditor
                                 mode="headers"
@@ -715,16 +1000,22 @@ export function InterceptView({ pausedFromEvents, onPausedChanged }: InterceptVi
 
                     <Card>
                         <CardHeader>
-                            <CardTitle>Configured Mock Rules ({mockRules.length})</CardTitle>
+                            <CardTitle>
+                                {tunnelScope
+                                    ? `${tunnelScope.label} Mock Rules (${visibleMockRules.length})`
+                                    : `Configured Mock Rules (${visibleMockRules.length})`}
+                            </CardTitle>
                         </CardHeader>
-                        <CardContent className="p-0">
-                            {mockRules.length === 0 ? (
-                                <p className="py-8 text-center text-xs text-muted-foreground">
-                                    No local mock rules defined.
+                        <CardContent className="space-y-3 p-4">
+                            {visibleMockRules.length === 0 ? (
+                                <p className="py-6 text-center text-xs text-muted-foreground">
+                                    {tunnelScope
+                                        ? `No tunnel-specific mock rules for "${tunnelScope.label}".`
+                                        : 'No local mock rules defined.'}
                                 </p>
                             ) : (
-                                <div className="divide-y divide-border/60">
-                                    {mockRules.map((rule) => (
+                                <div className="divide-y divide-border/60 rounded-xl border border-border/70">
+                                    {visibleMockRules.map((rule) => (
                                         <div
                                             key={rule.id}
                                             className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
@@ -752,6 +1043,14 @@ export function InterceptView({ pausedFromEvents, onPausedChanged }: InterceptVi
                                                 >
                                                     HTTP {rule.status}
                                                 </Badge>
+                                                {!tunnelScope && (
+                                                    <Badge
+                                                        variant={rule.tunnel_key ? 'default' : 'secondary'}
+                                                        className="text-[10px]"
+                                                    >
+                                                        {formatScopeLabel(rule.tunnel_key, tunnels)}
+                                                    </Badge>
+                                                )}
                                                 {rule.delay_ms > 0 && (
                                                     <span className="font-mono text-[10px] text-muted-foreground">
                                                         +{rule.delay_ms}ms
@@ -778,6 +1077,77 @@ export function InterceptView({ pausedFromEvents, onPausedChanged }: InterceptVi
                                             </div>
                                         </div>
                                     ))}
+                                </div>
+                            )}
+
+                            {inheritedGlobalMockRules.length > 0 && (
+                                <div className="rounded-xl border border-dashed border-border/80 bg-muted/20">
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowInheritedMocks((v) => !v)}
+                                        className="flex w-full items-center justify-between px-3.5 py-2 text-xs font-medium text-muted-foreground hover:text-foreground"
+                                    >
+                                        <span className="flex items-center gap-1.5">
+                                            {showInheritedMocks ? (
+                                                <ChevronDown className="size-3.5" />
+                                            ) : (
+                                                <ChevronRight className="size-3.5" />
+                                            )}
+                                            Inherited Global Mocks ({inheritedGlobalMockRules.length})
+                                        </span>
+                                        <span className="text-[10px] font-normal">
+                                            Tunnel-specific mocks override matching global rules
+                                        </span>
+                                    </button>
+                                    {showInheritedMocks && (
+                                        <div className="divide-y divide-border/50 border-t border-border/60">
+                                            {inheritedGlobalMockRules.map((rule) => (
+                                                <div
+                                                    key={rule.id}
+                                                    className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2"
+                                                >
+                                                    <div className="flex min-w-0 flex-wrap items-center gap-2">
+                                                        <Switch
+                                                            checked={rule.enabled}
+                                                            onCheckedChange={(checked) =>
+                                                                void handleToggleMock(rule, checked)
+                                                            }
+                                                        />
+                                                        <span className="truncate text-xs text-foreground">
+                                                            {rule.name}
+                                                        </span>
+                                                        <Badge variant="outline" className="font-mono text-[10px]">
+                                                            {rule.method ?? 'ANY'} {rule.path_pattern}
+                                                        </Badge>
+                                                        <Badge variant="secondary" className="font-mono text-[10px]">
+                                                            HTTP {rule.status}
+                                                        </Badge>
+                                                        <Badge variant="secondary" className="text-[10px]">
+                                                            Global
+                                                        </Badge>
+                                                    </div>
+                                                    <div className="flex items-center gap-1">
+                                                        <Button
+                                                            variant="ghost"
+                                                            size="icon-sm"
+                                                            aria-label={`Edit ${rule.name}`}
+                                                            onClick={() => startEditMock(rule)}
+                                                        >
+                                                            <Edit3 className="size-3.5 text-muted-foreground" />
+                                                        </Button>
+                                                        <Button
+                                                            variant="ghost"
+                                                            size="icon-sm"
+                                                            aria-label={`Delete ${rule.name}`}
+                                                            onClick={() => setConfirmDeleteMock(rule)}
+                                                        >
+                                                            <Trash2 className="size-3.5 text-muted-foreground hover:text-destructive" />
+                                                        </Button>
+                                                    </div>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
                                 </div>
                             )}
                         </CardContent>

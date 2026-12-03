@@ -192,6 +192,7 @@ mod tests {
             id: id.into(),
             parent_entry_id: None,
             tunnel_key: "web".into(),
+            scope_key: "web".into(),
             public_url: "https://demo.telpora.test".into(),
             local_target: "127.0.0.1:8000".into(),
             kind: TrafficKind::Http,

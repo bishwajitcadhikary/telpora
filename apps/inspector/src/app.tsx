@@ -1,5 +1,13 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import { clearEntries, exportEntry, fetchEntries, fetchTunnels, replayEntry } from './api';
+import {
+    clearEntries,
+    exportEntry,
+    fetchEntries,
+    fetchPausedCaptures,
+    fetchTunnels,
+    replayEntry,
+    setCapturePaused,
+} from './api';
 import { EntryList } from './components/entry-list';
 import { HttpViewer } from './components/http-viewer';
 import { ReplayEditor } from './components/replay-editor';
@@ -13,6 +21,8 @@ import type { ActiveTunnel, Filters, InspectorEvent, TrafficEntry } from './type
 export function App() {
     const [tunnels, setTunnels] = useState<ActiveTunnel[]>([]);
     const [entries, setEntries] = useState<TrafficEntry[]>([]);
+    const [activeScope, setActiveScope] = useState<string>('');
+    const [pausedScopes, setPausedScopes] = useState<string[]>([]);
     const [selectedId, setSelectedId] = useState<string | null>(null);
     const [filters, setFilters] = useState<Filters>({ q: '', method: '', status: '', kind: '' });
     const [wsConnected, setWsConnected] = useState(false);
@@ -22,6 +32,7 @@ export function App() {
 
     useEffect(() => {
         void fetchTunnels().then(setTunnels).catch(() => {});
+        void fetchPausedCaptures().then(setPausedScopes).catch(() => {});
         void fetchEntries()
             .then((list) => {
                 setEntries(list);
@@ -69,6 +80,18 @@ export function App() {
                     } else if (msg.type === 'entries_cleared') {
                         setEntries([]);
                         setSelectedId(null);
+                    } else if (msg.type === 'tunnel_entries_cleared') {
+                        const target = msg.tunnel_key;
+                        setEntries((prev) =>
+                            prev.filter((e) => e.tunnel_key !== target && (e.scope_key || e.tunnel_key) !== target),
+                        );
+                    } else if (msg.type === 'capture_state_changed') {
+                        setPausedScopes((prev) => {
+                            const next = new Set(prev);
+                            if (msg.paused) next.add(msg.scope_key);
+                            else next.delete(msg.scope_key);
+                            return Array.from(next);
+                        });
                     } else if (msg.type === 'tunnels_updated') {
                         setTunnels(msg.tunnels);
                     }
@@ -86,9 +109,53 @@ export function App() {
         };
     }, []);
 
+    const tunnelTabs = useMemo(() => {
+        const tabs: { scopeKey: string; tunnelKeys: string[]; label: string; publicUrl?: string; count: number }[] = [];
+        const seen = new Set<string>();
+        for (const t of tunnels) {
+            const sk = t.scope_key || t.tunnel_key;
+            if (seen.has(sk)) continue;
+            seen.add(sk);
+            const count = entries.filter(
+                (e) => (e.scope_key || e.tunnel_key) === sk || e.tunnel_key === t.tunnel_key,
+            ).length;
+            tabs.push({
+                scopeKey: sk,
+                tunnelKeys: [t.tunnel_key],
+                label: t.public_url.replace(/^https?:\/\//, '') || t.tunnel_key,
+                publicUrl: t.public_url,
+                count,
+            });
+        }
+        for (const e of entries) {
+            const sk = e.scope_key || e.tunnel_key;
+            if (!seen.has(sk)) {
+                seen.add(sk);
+                const count = entries.filter((x) => (x.scope_key || x.tunnel_key) === sk).length;
+                tabs.push({
+                    scopeKey: sk,
+                    tunnelKeys: [e.tunnel_key],
+                    label: e.public_url.replace(/^https?:\/\//, '') || sk,
+                    publicUrl: e.public_url,
+                    count,
+                });
+            }
+        }
+        return tabs;
+    }, [entries, tunnels]);
+
     const filtered = useMemo(() => {
         const needle = filters.q.trim().toLowerCase();
+        const activeTab = tunnelTabs.find((t) => t.scopeKey === activeScope);
         return entries.filter((e) => {
+            if (activeScope) {
+                const eScope = e.scope_key || e.tunnel_key;
+                const matches =
+                    eScope === activeScope ||
+                    e.tunnel_key === activeScope ||
+                    Boolean(activeTab?.tunnelKeys.includes(e.tunnel_key));
+                if (!matches) return false;
+            }
             if (filters.method && e.method.toUpperCase() !== filters.method) return false;
             if (filters.kind && e.kind !== filters.kind) return false;
             if (filters.status) {
@@ -114,11 +181,11 @@ export function App() {
             }
             return true;
         });
-    }, [entries, filters]);
+    }, [activeScope, entries, filters, tunnelTabs]);
 
     const selected = useMemo(
-        () => entries.find((e) => e.id === selectedId) ?? filtered[0] ?? null,
-        [entries, filtered, selectedId],
+        () => filtered.find((e) => e.id === selectedId) ?? filtered[0] ?? null,
+        [filtered, selectedId],
     );
 
     const parentEntry = useMemo(
@@ -170,19 +237,60 @@ export function App() {
                         />
                         <span class="text-sm font-semibold tracking-tight">Telpora Inspector</span>
                     </div>
-                    <div class="hidden flex-wrap items-center gap-1.5 sm:flex">
-                        {tunnels.map((t) => (
-                            <span
-                                key={t.tunnel_key}
-                                class="rounded border border-border bg-background px-2 py-0.5 font-mono text-[11px] text-muted-foreground"
-                            >
-                                <span class="text-foreground">{t.public_url}</span> → {t.local_target}
-                            </span>
-                        ))}
+                    <div
+                        role="group"
+                        aria-label="Filter by tunnel"
+                        class="inline-flex flex-wrap items-center gap-0.5 rounded-xl border border-border bg-background/70 p-0.5"
+                    >
+                        <button
+                            type="button"
+                            onClick={() => setActiveScope('')}
+                            class={cn(
+                                'rounded-lg px-2.5 py-0.5 font-mono text-[11px] transition',
+                                activeScope === ''
+                                    ? 'bg-accent/20 text-foreground shadow-xs'
+                                    : 'text-muted-foreground hover:text-foreground',
+                            )}
+                        >
+                            All Tunnels ({entries.length})
+                        </button>
+                        {tunnelTabs.map((t) => {
+                            const isActive = activeScope === t.scopeKey;
+                            const isPaused = pausedScopes.includes(t.scopeKey);
+                            return (
+                                <button
+                                    key={t.scopeKey}
+                                    type="button"
+                                    onClick={() => setActiveScope(t.scopeKey)}
+                                    class={cn(
+                                        'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-0.5 font-mono text-[11px] transition',
+                                        isActive
+                                            ? 'bg-accent/20 text-foreground shadow-xs'
+                                            : 'text-muted-foreground hover:text-foreground',
+                                    )}
+                                >
+                                    <span>{t.label}</span>
+                                    <span class="opacity-70">{t.count}</span>
+                                    {isPaused && <span class="text-[10px] text-amber-400">paused</span>}
+                                </button>
+                            );
+                        })}
                     </div>
                 </div>
                 <div class="flex items-center gap-2 font-mono text-[11px] text-muted-foreground">
-                    <span>{entries.length} captured</span>
+                    {activeScope && (
+                        <button
+                            type="button"
+                            onClick={() => {
+                                const next = !pausedScopes.includes(activeScope);
+                                void setCapturePaused(activeScope, next).then(setPausedScopes).catch(() => {});
+                            }}
+                            class="rounded border border-border bg-background px-2 py-0.5 text-[11px] text-foreground hover:bg-muted"
+                        >
+                            {pausedScopes.includes(activeScope) ? 'Resume Capture' : 'Pause Capture'}
+                        </button>
+                    )}
+                    <span>{filtered.length} shown</span>
                     <span>·</span>
                     <span>{wsConnected ? 'live' : 'reconnecting'}</span>
                 </div>
@@ -199,8 +307,16 @@ export function App() {
                     }}
                     onFilterChange={setFilters}
                     onClear={() => {
-                        void clearEntries();
-                        setEntries([]);
+                        void clearEntries(activeScope || undefined);
+                        if (activeScope) {
+                            setEntries((prev) =>
+                                prev.filter(
+                                    (e) => e.tunnel_key !== activeScope && (e.scope_key || e.tunnel_key) !== activeScope,
+                                ),
+                            );
+                        } else {
+                            setEntries([]);
+                        }
                         setSelectedId(null);
                     }}
                 />

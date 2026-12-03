@@ -182,11 +182,41 @@ impl DaemonClient {
             .await
     }
 
-    pub async fn inspector_clear(&self) -> Result<(), String> {
-        let _: OkResponse = self
-            .request_json(Method::DELETE, "/v1/inspector/entries", Option::<&()>::None)
-            .await?;
+    pub async fn inspector_clear(&self, tunnel: Option<&str>) -> Result<(), String> {
+        let path = if let Some(scope) = tunnel.map(str::trim).filter(|s| !s.is_empty()) {
+            let mut qs = url::form_urlencoded::Serializer::new(String::new());
+            qs.append_pair("tunnel", scope);
+            format!("/v1/inspector/entries?{}", qs.finish())
+        } else {
+            "/v1/inspector/entries".to_owned()
+        };
+        let _: OkResponse = self.request_json(Method::DELETE, &path, Option::<&()>::None).await?;
         Ok(())
+    }
+
+    pub async fn inspector_paused_captures(&self) -> Result<Vec<String>, String> {
+        let resp: crate::daemon::protocol::PausedCapturesResponse = self
+            .request_json(Method::GET, "/v1/inspector/capture", Option::<&()>::None)
+            .await?;
+        Ok(resp.paused_scopes)
+    }
+
+    pub async fn inspector_set_capture_paused(&self, scope_key: &str, paused: bool) -> Result<Vec<String>, String> {
+        let body = crate::daemon::protocol::CaptureToggleRequest {
+            scope_key: scope_key.to_owned(),
+            paused,
+        };
+        let resp: crate::daemon::protocol::PausedCapturesResponse = self
+            .request_json(Method::POST, "/v1/inspector/capture", Some(&body))
+            .await?;
+        Ok(resp.paused_scopes)
+    }
+
+    pub async fn inspector_tunnel_stats(
+        &self,
+    ) -> Result<std::collections::HashMap<String, crate::inspector::store::TunnelTrafficStats>, String> {
+        self.request_json(Method::GET, "/v1/inspector/stats", Option::<&()>::None)
+            .await
     }
 
     pub async fn inspector_replay(&self, id: &str) -> Result<TrafficEntry, String> {

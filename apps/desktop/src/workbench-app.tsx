@@ -18,6 +18,7 @@ import {
     ChevronsUpDown,
     Command,
     ExternalLink,
+    FolderOpen,
     Globe,
     Inbox,
     Layers,
@@ -51,7 +52,9 @@ import {
     cloudTunnelsList,
     copyToClipboard,
     inspectorList,
+    inspectorPausedCaptures,
     inspectorReplay,
+    inspectorSetCapturePaused,
     isTauriRuntime,
     openExternalUrl,
     pickFolderDialog,
@@ -66,6 +69,12 @@ import {
     tunnelsStopAll,
 } from '@/lib/tauri';
 import { applyTheme, type ThemeMode, watchSystemTheme } from '@/lib/theme';
+import {
+    entryMatchesTunnel,
+    findTunnelByScopeOrName,
+    getTunnelScopeKey,
+    pausedMatchesTunnel,
+} from '@/lib/tunnel-scope';
 import type {
     AppNotificationPayload,
     DesktopSettingsResponse,
@@ -74,6 +83,7 @@ import type {
     PausedRequest,
     StartStaticFolderRequest,
     TrafficEntry,
+    TunnelDetailTab,
     WorkbenchViewId,
 } from '@/lib/types';
 import { AlertsView } from '@/views/alerts-view';
@@ -84,6 +94,7 @@ import { RegionsView } from '@/views/regions-view';
 import { ResourcesView } from '@/views/resources-view';
 import { SettingsView } from '@/views/settings-view';
 import { StacksView } from '@/views/stacks-view';
+import { TunnelDetailView } from '@/views/tunnel-detail-view';
 import { type PendingTunnelStart, TunnelsView } from '@/views/tunnels-view';
 
 const DEFAULT_SETTINGS: DesktopSettingsResponse = {
@@ -151,6 +162,9 @@ export function WorkbenchApp() {
     const [services, setServices] = useState<DiscoveredService[]>([]);
     const [entries, setEntries] = useState<TrafficEntry[]>([]);
     const [paused, setPaused] = useState<PausedRequest[]>([]);
+    const [pausedCaptureScopes, setPausedCaptureScopes] = useState<Set<string>>(() => new Set());
+    const [selectedTunnelId, setSelectedTunnelId] = useState<string | null>(null);
+    const [tunnelDetailTab, setTunnelDetailTab] = useState<TunnelDetailTab>('inspector');
     const [focusEntryId, setFocusEntryId] = useState<string | null>(null);
 
     // Rich In-App Actionable Notification Center
@@ -214,6 +228,39 @@ export function WorkbenchApp() {
         return [...localTunnels, ...remoteOnly];
     }, [localTunnels, cloudTunnels]);
 
+    const tunnelsRef = useRef<ManagedTunnelSnapshot[]>(tunnels);
+    useEffect(() => {
+        tunnelsRef.current = tunnels;
+    }, [tunnels]);
+
+    const selectedTunnel = useMemo(
+        () => tunnels.find((t) => t.id === selectedTunnelId) ?? null,
+        [selectedTunnelId, tunnels],
+    );
+
+    const openTunnelDetail = useCallback(
+        (tunnelId: string, initialTab?: TunnelDetailTab) => {
+            const target = tunnelsRef.current.find((t) => t.id === tunnelId);
+            setSelectedTunnelId(tunnelId);
+            if (initialTab) {
+                setTunnelDetailTab(initialTab);
+            } else if (target && (target.kind === 'tcp' || target.kind === 'cli-tcp' || target.id.startsWith('cloud:'))) {
+                setTunnelDetailTab('overview');
+            } else {
+                setTunnelDetailTab('inspector');
+            }
+            navigateTo('tunnel-detail');
+        },
+        [navigateTo],
+    );
+
+    // If the currently viewed tunnel stops externally, fall back cleanly to Tunnels list
+    useEffect(() => {
+        if (activeView === 'tunnel-detail' && selectedTunnelId && !selectedTunnel) {
+            navigateTo('tunnels');
+        }
+    }, [activeView, navigateTo, selectedTunnel, selectedTunnelId]);
+
     const refreshCloudTunnels = useCallback(async (hasToken: boolean) => {
         if (!hasToken) {
             setCloudTunnels([]);
@@ -252,9 +299,19 @@ export function WorkbenchApp() {
     }, []);
 
     const refreshInspector = useCallback(async () => {
-        const [e, p] = await Promise.all([inspectorList(), breakpointsPaused()]);
+        const [e, p, pausedScopes] = await Promise.all([
+            inspectorList(),
+            breakpointsPaused(),
+            inspectorPausedCaptures().catch(() => [] as string[]),
+        ]);
         setEntries(e);
         setPaused(p);
+        setPausedCaptureScopes(new Set(pausedScopes));
+    }, []);
+
+    const handleToggleCapturePaused = useCallback(async (scopeKey: string, nextPaused: boolean) => {
+        const scopes = await inspectorSetCapturePaused(scopeKey, nextPaused);
+        setPausedCaptureScopes(new Set(scopes));
     }, []);
 
     const refreshServices = useCallback(async () => {
@@ -284,12 +341,13 @@ export function WorkbenchApp() {
     }, []);
 
     const refreshAll = useCallback(async () => {
-        const [cfg, t, s, e, p] = await Promise.all([
+        const [cfg, t, s, e, p, pausedScopes] = await Promise.all([
             settingsGet(),
             tunnelsList(),
             servicesDiscover(),
             inspectorList(),
             breakpointsPaused(),
+            inspectorPausedCaptures().catch(() => [] as string[]),
         ]);
         if (cfg?.desktop) {
             setSettings(cfg);
@@ -301,6 +359,7 @@ export function WorkbenchApp() {
         setServices(s);
         setEntries(e);
         setPaused(p);
+        setPausedCaptureScopes(new Set(pausedScopes));
     }, [refreshProfile, refreshCloudTunnels]);
 
     useEffect(() => {
@@ -392,30 +451,38 @@ export function WorkbenchApp() {
     const notifyTunnelStarted = useCallback(
         (started: ManagedTunnelSnapshot) => {
             const url = started.public_urls[0];
+            const actions: NotificationAction[] = [
+                {
+                    label: 'Inspect',
+                    variant: 'secondary',
+                    run: () => openTunnelDetail(started.id),
+                },
+            ];
+            if (url) {
+                actions.push(
+                    {
+                        label: 'Copy URL',
+                        variant: 'secondary',
+                        run: async () => {
+                            await copyToClipboard(url);
+                            pushNotification({ severity: 'success', title: 'Copied URL', body: url, durationMs: 2500 });
+                        },
+                    },
+                    {
+                        label: 'Open',
+                        variant: 'default',
+                        run: () => openExternalUrl(url),
+                    },
+                );
+            }
             pushNotification({
                 severity: 'success',
                 title: `Tunnel active: ${started.name}`,
                 body: url || started.local_target,
-                actions: url
-                    ? [
-                          {
-                              label: 'Copy URL',
-                              variant: 'secondary',
-                              run: async () => {
-                                  await copyToClipboard(url);
-                                  pushNotification({ severity: 'success', title: 'Copied URL', body: url, durationMs: 2500 });
-                              },
-                          },
-                          {
-                              label: 'Open',
-                              variant: 'default',
-                              run: () => openExternalUrl(url),
-                          },
-                      ]
-                    : undefined,
+                actions,
             });
         },
-        [pushNotification],
+        [openTunnelDetail, pushNotification],
     );
 
     const handleShareFolder = useCallback(
@@ -599,16 +666,34 @@ export function WorkbenchApp() {
                     actions.push({
                         label: 'Inspect & Mutate',
                         variant: 'default',
-                        run: () => navigateTo('intercept'),
+                        run: () => {
+                            const matched = findTunnelByScopeOrName(tunnelsRef.current, {
+                                scopeKey: payload.scope_key,
+                                tunnelName: payload.tunnel_name,
+                            });
+                            if (matched) {
+                                openTunnelDetail(matched.id, 'intercept');
+                            } else {
+                                navigateTo('intercept');
+                            }
+                        },
                     });
                 } else if (payload.kind === 'http_5xx' && payload.entry_id) {
                     const entryId = payload.entry_id;
+                    const matched = findTunnelByScopeOrName(tunnelsRef.current, {
+                        scopeKey: payload.scope_key,
+                        tunnelName: payload.tunnel_name,
+                    });
                     actions.push({
                         label: 'Inspect',
                         variant: 'secondary',
                         run: () => {
                             setFocusEntryId(entryId);
-                            navigateTo('inspector');
+                            if (matched) {
+                                openTunnelDetail(matched.id, 'inspector');
+                            } else {
+                                navigateTo('inspector');
+                            }
                         },
                     });
                     actions.push({
@@ -618,7 +703,11 @@ export function WorkbenchApp() {
                             const created = await inspectorReplay(entryId);
                             setFocusEntryId(created.id);
                             void refreshInspector();
-                            navigateTo('inspector');
+                            if (matched) {
+                                openTunnelDetail(matched.id, 'inspector');
+                            } else {
+                                navigateTo('inspector');
+                            }
                         },
                     });
                 } else if (payload.kind === 'disconnect') {
@@ -631,7 +720,16 @@ export function WorkbenchApp() {
                     actions.push({
                         label: 'Open Inbox',
                         variant: 'secondary',
-                        run: () => navigateTo('inbox'),
+                        run: () => {
+                            const matched = findTunnelByScopeOrName(tunnelsRef.current, {
+                                subdomain: payload.subdomain,
+                            });
+                            if (matched) {
+                                openTunnelDetail(matched.id, 'inbox');
+                            } else {
+                                navigateTo('inbox');
+                            }
+                        },
                     });
                 }
 
@@ -651,7 +749,7 @@ export function WorkbenchApp() {
             cancelled = true;
             for (const unlisten of unlisteners) unlisten();
         };
-    }, [handleShareFolder, navigateTo, pushNotification, refreshInspector]);
+    }, [handleShareFolder, navigateTo, openTunnelDetail, pushNotification, refreshInspector]);
 
     const displayName = profile?.workspaceName ?? (settings.has_auth_token ? 'Telpora Workspace' : 'Local Runtime');
     const displaySub =
@@ -675,8 +773,50 @@ export function WorkbenchApp() {
                     onSelect: () => navigateTo('tunnels'),
                 },
                 {
+                    id: 'stacks',
+                    label: 'Stacks',
+                    icon: <Layers />,
+                    active: activeView === 'stacks',
+                    onSelect: () => navigateTo('stacks'),
+                },
+            ],
+        },
+        ...(tunnels.length > 0
+            ? [
+                  {
+                      title: 'Active Tunnels',
+                      items: tunnels.slice(0, 8).map((t) => {
+                          const isTcp = t.kind === 'tcp' || t.kind === 'cli-tcp';
+                          const isRemote = t.id.startsWith('cloud:');
+                          const reqCount =
+                              isTcp || isRemote ? 0 : entries.filter((e) => entryMatchesTunnel(e, t)).length;
+                          const pCount =
+                              isTcp || isRemote ? 0 : paused.filter((p) => pausedMatchesTunnel(p, t)).length;
+                          return {
+                              id: `tunnel-${t.id}`,
+                              label: t.name,
+                              icon:
+                                  t.kind === 'static' ? (
+                                      <FolderOpen />
+                                  ) : isTcp ? (
+                                      <Radio />
+                                  ) : (
+                                      <Globe />
+                                  ),
+                              badge: pCount > 0 ? pCount : reqCount > 0 ? reqCount : undefined,
+                              active: activeView === 'tunnel-detail' && selectedTunnelId === t.id,
+                              onSelect: () => openTunnelDetail(t.id),
+                          };
+                      }),
+                  },
+              ]
+            : []),
+        {
+            title: 'Global Debug',
+            items: [
+                {
                     id: 'inspector',
-                    label: 'Inspector',
+                    label: 'All Traffic',
                     icon: <Activity />,
                     badge: entries.length,
                     active: activeView === 'inspector',
@@ -684,19 +824,24 @@ export function WorkbenchApp() {
                 },
                 {
                     id: 'intercept',
-                    label: 'Intercept',
+                    label: 'All Intercept',
                     icon: <PauseCircle />,
                     badge: paused.length,
                     active: activeView === 'intercept',
                     onSelect: () => navigateTo('intercept'),
                 },
-                { id: 'stacks', label: 'Stacks', icon: <Layers />, active: activeView === 'stacks', onSelect: () => navigateTo('stacks') },
+                {
+                    id: 'inbox',
+                    label: 'Inbox',
+                    icon: <Inbox />,
+                    active: activeView === 'inbox',
+                    onSelect: () => navigateTo('inbox'),
+                },
             ],
         },
         {
             title: 'Infrastructure',
             items: [
-                { id: 'inbox', label: 'Inbox', icon: <Inbox />, active: activeView === 'inbox', onSelect: () => navigateTo('inbox') },
                 { id: 'resources', label: 'Resources', icon: <Shield />, active: activeView === 'resources', onSelect: () => navigateTo('resources') },
                 { id: 'alerts', label: 'Alerts', icon: <Bell />, active: activeView === 'alerts', onSelect: () => navigateTo('alerts') },
                 { id: 'regions', label: 'Regions', icon: <Globe />, active: activeView === 'regions', onSelect: () => navigateTo('regions') },
@@ -884,11 +1029,15 @@ export function WorkbenchApp() {
                 {activeView === 'tunnels' && (
                     <TunnelsView
                         tunnels={tunnels}
+                        entries={entries}
+                        paused={paused}
+                        pausedCaptureScopes={pausedCaptureScopes}
                         pendingStarts={pendingStarts}
                         services={services}
                         savedFolders={settings.desktop.recent_static_folders ?? []}
                         defaultRegion={settings.default_region}
                         draggingFolder={draggingFolder}
+                        onOpenTunnelDetail={openTunnelDetail}
                         onOpenQuickShare={(preset) => {
                             setQuickSharePreset(preset ?? {});
                             setQuickShareOpen(true);
@@ -902,16 +1051,60 @@ export function WorkbenchApp() {
                         onShowQr={setQrUrl}
                     />
                 )}
+                {activeView === 'tunnel-detail' && selectedTunnel && (
+                    <div className="h-[calc(100dvh-96px)] min-h-[520px]">
+                        <TunnelDetailView
+                            tunnel={selectedTunnel}
+                            allTunnels={tunnels}
+                            activeTab={tunnelDetailTab}
+                            onTabChange={setTunnelDetailTab}
+                            onBack={() => navigateTo('tunnels')}
+                            onSelectTunnel={(id) => openTunnelDetail(id)}
+                            entries={entries}
+                            paused={paused}
+                            capturePaused={pausedCaptureScopes.has(getTunnelScopeKey(selectedTunnel))}
+                            focusEntryId={focusEntryId}
+                            onClearFocusEntry={() => setFocusEntryId(null)}
+                            onEntriesChanged={() => void refreshInspector()}
+                            onPausedChanged={setPaused}
+                            onToggleCapturePaused={handleToggleCapturePaused}
+                            onStopTunnel={handleStopTunnel}
+                            onShowQr={setQrUrl}
+                            onEditTunnel={(t) => {
+                                setQuickSharePreset({
+                                    mode:
+                                        t.kind === 'tcp'
+                                            ? 'tcp'
+                                            : t.kind === 'static'
+                                              ? 'static'
+                                              : 'http',
+                                    target: t.kind === 'static' ? undefined : t.local_target,
+                                    folderPath: t.kind === 'static' ? t.local_target : undefined,
+                                    name: t.name,
+                                    subdomain: t.subdomain ?? undefined,
+                                });
+                                setQuickShareOpen(true);
+                            }}
+                        />
+                    </div>
+                )}
                 {activeView === 'inspector' && (
                     <InspectorView
                         entries={entries}
+                        tunnels={tunnels}
+                        onOpenTunnelDetail={(id) => openTunnelDetail(id, 'inspector')}
                         focusEntryId={focusEntryId}
                         onClearFocusEntry={() => setFocusEntryId(null)}
                         onEntriesChanged={() => void refreshInspector()}
                     />
                 )}
                 {activeView === 'intercept' && (
-                    <InterceptView pausedFromEvents={paused} onPausedChanged={setPaused} />
+                    <InterceptView
+                        pausedFromEvents={paused}
+                        onPausedChanged={setPaused}
+                        tunnels={tunnels}
+                        onOpenTunnelDetail={(id) => openTunnelDetail(id, 'intercept')}
+                    />
                 )}
                 {activeView === 'inbox' && <InboxView key={`inbox-${consoleEpoch}`} />}
                 {activeView === 'stacks' && (
@@ -969,6 +1162,7 @@ export function WorkbenchApp() {
                 services={services}
                 entries={entries}
                 onNavigate={navigateTo}
+                onOpenTunnelDetail={(id) => openTunnelDetail(id)}
                 onOpenQuickShare={() => {
                     setQuickSharePreset({});
                     setQuickShareOpen(true);

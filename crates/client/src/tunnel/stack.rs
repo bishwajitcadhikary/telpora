@@ -144,6 +144,7 @@ pub async fn compile_project_stack_with_base_dir(
         routing.insert(
             key.clone(),
             TunnelRouteTable {
+                scope_key: format!("stack:{key}"),
                 default_target,
                 path_routes: route_targets,
             },

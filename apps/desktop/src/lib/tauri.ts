@@ -151,7 +151,11 @@ export const inspectorList = (filters?: {
         tunnel: filters?.tunnel || null,
     });
 export const inspectorGet = (id: string) => call<TrafficEntry | null>('inspector_get', { id });
-export const inspectorClear = () => call<void>('inspector_clear');
+export const inspectorClear = (tunnel?: string | null) =>
+    call<void>('inspector_clear', { tunnel: tunnel ?? null });
+export const inspectorPausedCaptures = () => call<string[]>('inspector_paused_captures');
+export const inspectorSetCapturePaused = (scopeKey: string, paused: boolean) =>
+    call<string[]>('inspector_set_capture_paused', { scopeKey, paused });
 export const inspectorReplay = (id: string) => call<TrafficEntry>('inspector_replay', { id });
 export const inspectorReplayModified = (payload: ReplayModifiedPayload) =>
     call<TrafficEntry>('inspector_replay_modified', { payload });
@@ -294,9 +298,296 @@ export const windowHideTray = () => call<void>('window_hide_tray');
 // Graceful browser preview fallback (only active outside Tauri webview)
 // ---------------------------------------------------------------------------
 
-function mockFallback<T>(cmd: string, _args?: Record<string, unknown>): T {
+const previewState = {
+    pausedScopes: new Set<string>(),
+    tunnels: [
+        {
+            id: 'preview-t-kitchen',
+            name: 'kitchen.test',
+            kind: 'http',
+            status: 'connected',
+            region: 'sgp',
+            public_urls: ['https://kitchen.tpl.qd.je'],
+            local_target: 'https://kitchen.test',
+            scope_key: 'http:kitchen',
+            tunnel_keys: ['http-kitchen-a1b2c3'],
+            subdomain: 'kitchen',
+            policy_summary: {
+                basic_auth_enabled: false,
+                bearer_token_enabled: false,
+                email_auth_count: 0,
+                allow_cidrs: [],
+                deny_cidrs: [],
+                allow_presets: ['stripe'],
+                verify_webhook: 'stripe',
+                rate_limit_rpm: 120,
+                max_body_bytes: 10485760,
+                prevent_cors: true,
+                host_header: 'kitchen.test',
+            },
+            motd: null,
+            last_error: null,
+            started_at_ms: Date.now() - 845_000,
+        },
+        {
+            id: 'preview-t-vite',
+            name: 'web-vite',
+            kind: 'http',
+            status: 'connected',
+            region: 'us-east',
+            public_urls: ['https://web-vite.tpl.qd.je'],
+            local_target: 'http://127.0.0.1:5173',
+            scope_key: 'http:web-vite',
+            tunnel_keys: ['http-web-vite-d4e5f6'],
+            subdomain: 'web-vite',
+            policy_summary: {
+                basic_auth_enabled: true,
+                bearer_token_enabled: false,
+                email_auth_count: 1,
+                allow_cidrs: [],
+                deny_cidrs: [],
+                allow_presets: [],
+                verify_webhook: null,
+                rate_limit_rpm: null,
+                max_body_bytes: null,
+                prevent_cors: false,
+                host_header: null,
+            },
+            motd: null,
+            last_error: null,
+            started_at_ms: Date.now() - 320_000,
+        },
+        {
+            id: 'preview-t-pg',
+            name: 'postgres-dev',
+            kind: 'tcp',
+            status: 'connected',
+            region: 'us-east',
+            public_urls: ['tcp://us-east.tpl.qd.je:15432'],
+            local_target: '127.0.0.1:5432',
+            scope_key: 'tcp:127.0.0.1:5432',
+            tunnel_keys: ['tcp-pg-9f8e7d'],
+            subdomain: null,
+            policy_summary: {
+                basic_auth_enabled: false,
+                bearer_token_enabled: false,
+                email_auth_count: 0,
+                allow_cidrs: ['10.0.0.0/8', '203.0.113.42/32'],
+                deny_cidrs: [],
+                allow_presets: [],
+                verify_webhook: null,
+                rate_limit_rpm: null,
+                max_body_bytes: null,
+                prevent_cors: false,
+                host_header: null,
+            },
+            motd: null,
+            last_error: null,
+            started_at_ms: Date.now() - 1_920_000,
+        },
+    ] as ManagedTunnelSnapshot[],
+    entries: [
+        {
+            id: 'preview-1',
+            tunnel_key: 'http-kitchen-a1b2c3',
+            scope_key: 'http:kitchen',
+            public_url: 'https://kitchen.tpl.qd.je',
+            local_target: 'https://kitchen.test',
+            kind: 'http',
+            method: 'POST',
+            path: '/webhooks/stripe',
+            query: 'env=staging',
+            status: 200,
+            started_at_ms: Date.now() - 42_000,
+            duration_ms: 48,
+            request_headers: [
+                ['content-type', 'application/json'],
+                ['stripe-signature', 't=1700000000,v1=demo'],
+            ],
+            response_headers: [['content-type', 'application/json']],
+            request_body: '{"id":"evt_1","type":"invoice.paid","amount":4900,"currency":"usd"}',
+            response_body: '{"received":true,"processed_at":"2026-12-03T15:00:00Z"}',
+            request_body_skipped: null,
+            response_body_skipped: null,
+            webhook: {
+                provider_id: 'stripe',
+                title: 'Stripe',
+                badge_color: '#635bff',
+                event_label: 'invoice.paid',
+                event_id: 'evt_1',
+                summary: [['Amount', '$49.00']],
+            },
+            ws_frames: [],
+            sse_events: [],
+            parent_entry_id: null,
+        },
+        {
+            id: 'preview-3',
+            tunnel_key: 'http-kitchen-a1b2c3',
+            scope_key: 'http:kitchen',
+            public_url: 'https://kitchen.tpl.qd.je',
+            local_target: 'https://kitchen.test',
+            kind: 'http',
+            method: 'POST',
+            path: '/api/orders/checkout',
+            query: null,
+            status: 500,
+            started_at_ms: Date.now() - 25_000,
+            duration_ms: 142,
+            request_headers: [['content-type', 'application/json']],
+            response_headers: [['content-type', 'application/json']],
+            request_body: '{"cart_id":"c_99","coupon":"SAVE20"}',
+            response_body: '{"error":"Payment gateway timeout"}',
+            request_body_skipped: null,
+            response_body_skipped: null,
+            webhook: null,
+            ws_frames: [],
+            sse_events: [],
+            parent_entry_id: null,
+        },
+        {
+            id: 'preview-2',
+            tunnel_key: 'http-web-vite-d4e5f6',
+            scope_key: 'http:web-vite',
+            public_url: 'https://web-vite.tpl.qd.je',
+            local_target: 'http://127.0.0.1:5173',
+            kind: 'http',
+            method: 'GET',
+            path: '/assets/app.bundle.js',
+            query: null,
+            status: 200,
+            started_at_ms: Date.now() - 18_000,
+            duration_ms: 12,
+            request_headers: [['accept', '*/*']],
+            response_headers: [['content-type', 'application/javascript']],
+            request_body: null,
+            response_body: 'export const version = "1.0.0";\nconsole.log("Telpora preview");',
+            request_body_skipped: null,
+            response_body_skipped: null,
+            webhook: null,
+            ws_frames: [],
+            sse_events: [],
+            parent_entry_id: null,
+        },
+    ] as TrafficEntry[],
+    breakpoints: [
+        {
+            id: 'bp-kitchen-1',
+            name: 'Pause Stripe webhooks',
+            enabled: true,
+            method: 'POST',
+            path_pattern: '/webhooks/*',
+            tunnel_key: 'http:kitchen',
+        },
+        {
+            id: 'bp-global-1',
+            name: 'Global admin audit',
+            enabled: false,
+            method: 'DELETE',
+            path_pattern: '/api/admin/*',
+            tunnel_key: null,
+        },
+    ] as BreakpointRule[],
+    paused: [
+        {
+            id: 'pause-1',
+            rule_id: 'bp-kitchen-1',
+            rule_name: 'Pause Stripe webhooks',
+            tunnel_key: 'http-kitchen-a1b2c3',
+            scope_key: 'http:kitchen',
+            public_url: 'https://kitchen.tpl.qd.je',
+            method: 'POST',
+            path: '/webhooks/stripe',
+            query: 'retry=1',
+            headers: [
+                ['content-type', 'application/json'],
+                ['stripe-signature', 't=1700000123,v1=demo2'],
+            ],
+            body: '{\n  "id": "evt_paused_1",\n  "type": "checkout.session.completed"\n}',
+            paused_at_ms: Date.now() - 9_000,
+        },
+    ] as PausedRequest[],
+    mocks: [
+        {
+            id: 'mock-kitchen-1',
+            name: 'Mock health check',
+            enabled: true,
+            method: 'GET',
+            path_pattern: '/api/health',
+            tunnel_key: 'http:kitchen',
+            status: 200,
+            headers: [['content-type', 'application/json']],
+            body: '{"ok":true,"source":"kitchen-mock"}',
+            delay_ms: 0,
+        },
+        {
+            id: 'mock-global-1',
+            name: 'Global maintenance stub',
+            enabled: false,
+            method: null,
+            path_pattern: '/maintenance',
+            tunnel_key: null,
+            status: 503,
+            headers: [['content-type', 'application/json']],
+            body: '{"maintenance":true}',
+            delay_ms: 0,
+        },
+    ] as MockRule[],
+};
+
+function mockFallback<T>(cmd: string, args?: Record<string, unknown>): T {
+    if (cmd === 'inspector_clear') {
+        const scope = typeof args?.tunnel === 'string' && args.tunnel.trim() ? args.tunnel.trim() : null;
+        if (scope) {
+            previewState.entries = previewState.entries.filter(
+                (e) => e.tunnel_key !== scope && e.scope_key !== scope,
+            );
+        } else {
+            previewState.entries = [];
+        }
+        return undefined as T;
+    }
+    if (cmd === 'inspector_paused_captures') {
+        return Array.from(previewState.pausedScopes) as T;
+    }
+    if (cmd === 'inspector_set_capture_paused') {
+        const scopeKey = String(args?.scopeKey ?? '');
+        const paused = Boolean(args?.paused);
+        if (scopeKey) {
+            if (paused) previewState.pausedScopes.add(scopeKey);
+            else previewState.pausedScopes.delete(scopeKey);
+        }
+        return Array.from(previewState.pausedScopes) as T;
+    }
+    if (cmd === 'breakpoints_upsert' && args?.rule) {
+        const rule = args.rule as BreakpointRule;
+        const idx = previewState.breakpoints.findIndex((b) => b.id === rule.id);
+        if (idx >= 0) previewState.breakpoints[idx] = rule;
+        else previewState.breakpoints = [rule, ...previewState.breakpoints];
+        return rule as T;
+    }
+    if (cmd === 'breakpoints_delete' && args?.id) {
+        previewState.breakpoints = previewState.breakpoints.filter((b) => b.id !== args.id);
+        return true as T;
+    }
+    if (cmd === 'breakpoints_resolve' && args?.pauseId) {
+        previewState.paused = previewState.paused.filter((p) => p.id !== args.pauseId);
+        return true as T;
+    }
+    if (cmd === 'mocks_upsert' && args?.rule) {
+        const rule = args.rule as MockRule;
+        const idx = previewState.mocks.findIndex((m) => m.id === rule.id);
+        if (idx >= 0) previewState.mocks[idx] = rule;
+        else previewState.mocks = [rule, ...previewState.mocks];
+        return rule as T;
+    }
+    if (cmd === 'mocks_delete' && args?.id) {
+        previewState.mocks = previewState.mocks.filter((m) => m.id !== args.id);
+        return true as T;
+    }
+
     const empty: Record<string, unknown> = {
-        tunnels_list: [],
+        tunnels_list: previewState.tunnels,
         services_discover: [
             {
                 id: 'port-8000',
@@ -317,64 +608,7 @@ function mockFallback<T>(cmd: string, _args?: Record<string, unknown>): T {
                 detail: 'Vite Dev Server (:5173)',
             },
         ],
-        inspector_list: [
-            {
-                id: 'preview-1',
-                tunnel_key: 'api-dev',
-                public_url: 'https://api-dev.tpl.qd.je',
-                local_target: 'http://127.0.0.1:8000',
-                kind: 'http',
-                method: 'POST',
-                path: '/webhooks/stripe',
-                query: 'env=staging',
-                status: 200,
-                started_at_ms: Date.now() - 42_000,
-                duration_ms: 48,
-                request_headers: [
-                    ['content-type', 'application/json'],
-                    ['stripe-signature', 't=1700000000,v1=demo'],
-                ],
-                response_headers: [['content-type', 'application/json']],
-                request_body: '{"id":"evt_1","type":"invoice.paid","amount":4900,"currency":"usd"}',
-                response_body: '{"received":true,"processed_at":"2026-12-03T15:00:00Z"}',
-                request_body_skipped: null,
-                response_body_skipped: null,
-                webhook: {
-                    id: 'stripe',
-                    title: 'Stripe',
-                    badge_color: '#635bff',
-                    event_label: 'invoice.paid',
-                    event_id: 'evt_1',
-                    summary: [['Amount', '$49.00']],
-                },
-                ws_frames: [],
-                sse_events: [],
-                parent_entry_id: null,
-            },
-            {
-                id: 'preview-2',
-                tunnel_key: 'web-vite',
-                public_url: 'https://web-vite.tpl.qd.je',
-                local_target: 'http://127.0.0.1:5173',
-                kind: 'http',
-                method: 'GET',
-                path: '/assets/app.bundle.js',
-                query: null,
-                status: 200,
-                started_at_ms: Date.now() - 18_000,
-                duration_ms: 12,
-                request_headers: [['accept', '*/*']],
-                response_headers: [['content-type', 'application/javascript']],
-                request_body: null,
-                response_body: 'export const version = "1.0.0";\nconsole.log("Telpora preview");',
-                request_body_skipped: null,
-                response_body_skipped: null,
-                webhook: null,
-                ws_frames: [],
-                sse_events: [],
-                parent_entry_id: null,
-            },
-        ],
+        inspector_list: previewState.entries,
         inspector_diff: {
             left_id: 'preview-1',
             right_id: 'preview-2',
@@ -397,9 +631,9 @@ function mockFallback<T>(cmd: string, _args?: Record<string, unknown>): T {
                 { kind: 'changed', left_line: 1, right_line: 1, left_text: '{"received":true}', right_text: 'export const version = "1.0.0";' },
             ],
         },
-        breakpoints_list: [],
-        breakpoints_paused: [],
-        mocks_list: [],
+        breakpoints_list: previewState.breakpoints,
+        breakpoints_paused: previewState.paused,
+        mocks_list: previewState.mocks,
         decoders_list: [],
         cli_status: { state: 'bundled_missing' },
         settings_get: {

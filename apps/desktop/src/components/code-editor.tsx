@@ -2,10 +2,10 @@ import { html } from '@codemirror/lang-html';
 import { javascript } from '@codemirror/lang-javascript';
 import { json } from '@codemirror/lang-json';
 import { xml } from '@codemirror/lang-xml';
-import { StreamLanguage } from '@codemirror/language';
+import { HighlightStyle, StreamLanguage, syntaxHighlighting } from '@codemirror/language';
 import { toml } from '@codemirror/legacy-modes/mode/toml';
-import { oneDark } from '@codemirror/theme-one-dark';
 import { EditorView } from '@codemirror/view';
+import { tags as t } from '@lezer/highlight';
 import CodeMirror from '@uiw/react-codemirror';
 import { Check, Copy, Sparkles, WrapText } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
@@ -50,42 +50,143 @@ function formatByteCount(text: string): string {
     return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-const lightEditorTheme = EditorView.theme(
+const telporaLightTheme = EditorView.theme(
     {
         '&': {
-            backgroundColor: 'transparent',
-            color: '#18181b',
+            backgroundColor: '#fbfbfb',
+            color: 'rgba(0, 0, 0, 0.9)',
+        },
+        '.cm-content': {
+            caretColor: '#18181b',
+            padding: '8px 0',
+        },
+        '.cm-cursor, .cm-dropCursor': {
+            borderLeftColor: '#18181b',
+            borderLeftWidth: '1.5px',
         },
         '.cm-gutters': {
-            backgroundColor: 'rgba(0, 0, 0, 0.03)',
-            color: 'rgba(0, 0, 0, 0.42)',
+            backgroundColor: '#f4f4f5',
+            color: 'rgba(0, 0, 0, 0.36)',
             borderRight: '1px solid rgba(0, 0, 0, 0.07)',
+            paddingRight: '4px',
         },
         '.cm-activeLineGutter': {
             backgroundColor: 'rgba(0, 0, 0, 0.05)',
+            color: 'rgba(0, 0, 0, 0.78)',
         },
         '.cm-activeLine': {
-            backgroundColor: 'rgba(0, 0, 0, 0.025)',
+            backgroundColor: 'rgba(0, 0, 0, 0.028)',
         },
-        '.cm-cursor': {
-            borderLeftColor: '#18181b',
+        '.cm-selectionMatch': {
+            backgroundColor: 'rgba(5, 150, 105, 0.14)',
+        },
+        '&.cm-focused .cm-matchingBracket': {
+            backgroundColor: 'rgba(5, 150, 105, 0.16)',
+            outline: '1px solid rgba(5, 150, 105, 0.4)',
+            borderRadius: '2px',
+        },
+        '.cm-foldPlaceholder': {
+            backgroundColor: 'rgba(0, 0, 0, 0.06)',
+            border: '1px solid rgba(0, 0, 0, 0.1)',
+            color: 'rgba(0, 0, 0, 0.6)',
+            borderRadius: '4px',
+            padding: '0 4px',
+        },
+        '.cm-tooltip': {
+            backgroundColor: '#ffffff',
+            border: '1px solid rgba(0, 0, 0, 0.1)',
+            borderRadius: '10px',
+            boxShadow: '0 10px 30px rgba(0, 0, 0, 0.1)',
+        },
+        '.cm-panels': {
+            backgroundColor: '#f4f4f5',
+            color: '#18181b',
+            borderTop: '1px solid rgba(0, 0, 0, 0.08)',
         },
     },
     { dark: false },
 );
 
-const darkEditorChrome = EditorView.theme(
+const telporaLightHighlight = HighlightStyle.define([
+    { tag: [t.propertyName, t.attributeName, t.tagName], color: '#0369a1' },
+    { tag: [t.string, t.special(t.string), t.inserted], color: '#047857' },
+    { tag: [t.number, t.integer, t.float, t.bool, t.atom], color: '#b45309' },
+    { tag: [t.keyword, t.operatorKeyword, t.heading, t.labelName], color: '#6d28d9', fontWeight: '500' },
+    { tag: [t.variableName, t.function(t.variableName)], color: '#18181b' },
+    { tag: [t.typeName, t.className, t.namespace], color: '#0f766e' },
+    { tag: [t.comment, t.meta], color: '#71717a', fontStyle: 'italic' },
+    { tag: [t.punctuation, t.bracket, t.separator, t.operator], color: '#52525b' },
+    { tag: [t.invalid, t.deleted], color: '#dc2626' },
+]);
+
+const telporaDarkTheme = EditorView.theme(
     {
         '&': {
-            backgroundColor: 'transparent',
+            backgroundColor: '#121212',
+            color: 'rgba(255, 255, 255, 0.9)',
+        },
+        '.cm-content': {
+            caretColor: 'hsl(82 64% 72%)',
+            padding: '8px 0',
+        },
+        '.cm-cursor, .cm-dropCursor': {
+            borderLeftColor: 'hsl(82 64% 72%)',
+            borderLeftWidth: '1.5px',
         },
         '.cm-gutters': {
-            backgroundColor: 'rgba(255, 255, 255, 0.025)',
-            borderRight: '1px solid rgba(255, 255, 255, 0.07)',
+            backgroundColor: '#151515',
+            color: 'rgba(255, 255, 255, 0.3)',
+            borderRight: '1px solid rgba(255, 255, 255, 0.065)',
+            paddingRight: '4px',
+        },
+        '.cm-activeLineGutter': {
+            backgroundColor: 'rgba(255, 255, 255, 0.055)',
+            color: 'rgba(255, 255, 255, 0.78)',
+        },
+        '.cm-activeLine': {
+            backgroundColor: 'rgba(255, 255, 255, 0.028)',
+        },
+        '.cm-selectionMatch': {
+            backgroundColor: 'hsla(82, 64%, 72%, 0.16)',
+        },
+        '&.cm-focused .cm-matchingBracket': {
+            backgroundColor: 'hsla(82, 64%, 72%, 0.18)',
+            outline: '1px solid hsla(82, 64%, 72%, 0.45)',
+            borderRadius: '2px',
+        },
+        '.cm-foldPlaceholder': {
+            backgroundColor: 'rgba(255, 255, 255, 0.07)',
+            border: '1px solid rgba(255, 255, 255, 0.12)',
+            color: 'rgba(255, 255, 255, 0.65)',
+            borderRadius: '4px',
+            padding: '0 4px',
+        },
+        '.cm-tooltip': {
+            backgroundColor: '#222222',
+            border: '1px solid rgba(255, 255, 255, 0.1)',
+            borderRadius: '10px',
+            boxShadow: '0 14px 36px rgba(0, 0, 0, 0.5)',
+        },
+        '.cm-panels': {
+            backgroundColor: '#181818',
+            color: 'rgba(255, 255, 255, 0.9)',
+            borderTop: '1px solid rgba(255, 255, 255, 0.075)',
         },
     },
     { dark: true },
 );
+
+const telporaDarkHighlight = HighlightStyle.define([
+    { tag: [t.propertyName, t.attributeName, t.tagName], color: '#93c5fd' },
+    { tag: [t.string, t.special(t.string), t.inserted], color: '#c7e589' },
+    { tag: [t.number, t.integer, t.float, t.bool, t.atom], color: '#f6c177' },
+    { tag: [t.keyword, t.operatorKeyword, t.heading, t.labelName], color: '#c4b5fd', fontWeight: '500' },
+    { tag: [t.variableName, t.function(t.variableName)], color: '#f4f4f5' },
+    { tag: [t.typeName, t.className, t.namespace], color: '#6ee7b7' },
+    { tag: [t.comment, t.meta], color: '#71717a', fontStyle: 'italic' },
+    { tag: [t.punctuation, t.bracket, t.separator, t.operator], color: '#a1a1aa' },
+    { tag: [t.invalid, t.deleted], color: '#f87171' },
+]);
 
 interface CodeEditorProps {
     value: string;
@@ -169,7 +270,11 @@ export function CodeEditor({
         if (wrap) {
             list.push(EditorView.lineWrapping);
         }
-        list.push(isDark ? darkEditorChrome : lightEditorTheme);
+        if (isDark) {
+            list.push(telporaDarkTheme, syntaxHighlighting(telporaDarkHighlight));
+        } else {
+            list.push(telporaLightTheme, syntaxHighlighting(telporaLightHighlight));
+        }
         return list;
     }, [isDark, language, wrap]);
 
@@ -271,7 +376,7 @@ export function CodeEditor({
                             onChange(val);
                         }
                     }}
-                    theme={isDark ? oneDark : 'light'}
+                    theme="none"
                     extensions={extensions}
                     editable={!readOnly}
                     readOnly={readOnly}

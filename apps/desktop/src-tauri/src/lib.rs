@@ -61,6 +61,7 @@ struct AppNotificationEvent {
     entry_id: Option<String>,
     pause_id: Option<String>,
     tunnel_name: Option<String>,
+    scope_key: Option<String>,
     subdomain: Option<String>,
 }
 
@@ -109,6 +110,11 @@ fn dispatch_daemon_event(app: &AppHandle, state: &AppState, notified_5xx: &mut H
                             entry_id: None,
                             pause_id: Some(paused.id.clone()),
                             tunnel_name: Some(paused.tunnel_key.clone()),
+                            scope_key: Some(if paused.scope_key.trim().is_empty() {
+                                paused.tunnel_key.clone()
+                            } else {
+                                paused.scope_key.clone()
+                            }),
                             subdomain: None,
                         },
                     );
@@ -138,6 +144,7 @@ fn dispatch_daemon_event(app: &AppHandle, state: &AppState, notified_5xx: &mut H
                                     entry_id: Some(entry.id.clone()),
                                     pause_id: None,
                                     tunnel_name: Some(entry.tunnel_key.clone()),
+                                    scope_key: Some(entry.effective_scope().to_owned()),
                                     subdomain: None,
                                 },
                             );
@@ -170,6 +177,7 @@ fn dispatch_daemon_event(app: &AppHandle, state: &AppState, notified_5xx: &mut H
                                 entry_id: None,
                                 pause_id: None,
                                 tunnel_name: Some(name.clone()),
+                                scope_key: None,
                                 subdomain: None,
                             },
                         );
@@ -196,6 +204,7 @@ fn dispatch_daemon_event(app: &AppHandle, state: &AppState, notified_5xx: &mut H
                                 entry_id: None,
                                 pause_id: None,
                                 tunnel_name: None,
+                                scope_key: None,
                                 subdomain: Some(subdomain.clone()),
                             },
                         );
@@ -356,6 +365,8 @@ pub fn run() {
             commands::inspector::inspector_list,
             commands::inspector::inspector_get,
             commands::inspector::inspector_clear,
+            commands::inspector::inspector_paused_captures,
+            commands::inspector::inspector_set_capture_paused,
             commands::inspector::inspector_replay,
             commands::inspector::inspector_replay_modified,
             commands::inspector::inspector_export,

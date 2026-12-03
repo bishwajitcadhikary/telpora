@@ -390,6 +390,11 @@ fn build_daemon_router(runtime: Arc<DaemonRuntime>) -> Router {
         )
         .route("/v1/inspector/entries/{id}/export", get(api_inspector_export))
         .route("/v1/inspector/diff", post(api_inspector_diff))
+        .route(
+            "/v1/inspector/capture",
+            get(api_inspector_paused_captures).post(api_inspector_set_capture_paused),
+        )
+        .route("/v1/inspector/stats", get(api_inspector_stats))
         // Breakpoints
         .route(
             "/v1/breakpoints",
@@ -609,9 +614,43 @@ async fn api_inspector_get(State(rt): State<Arc<DaemonRuntime>>, AxumPath(id): A
     Json(rt.inspector.get_entry(&id))
 }
 
-async fn api_inspector_clear(State(rt): State<Arc<DaemonRuntime>>) -> Json<OkResponse> {
-    rt.inspector.clear();
+#[derive(Debug, Default, serde::Deserialize)]
+struct ClearQuery {
+    tunnel: Option<String>,
+}
+
+async fn api_inspector_clear(
+    State(rt): State<Arc<DaemonRuntime>>,
+    Query(query): Query<ClearQuery>,
+) -> Json<OkResponse> {
+    if let Some(tunnel) = query.tunnel.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        rt.inspector.clear_tunnel(tunnel);
+    } else {
+        rt.inspector.clear();
+    }
     Json(OkResponse { ok: true })
+}
+
+async fn api_inspector_paused_captures(
+    State(rt): State<Arc<DaemonRuntime>>,
+) -> Json<crate::daemon::protocol::PausedCapturesResponse> {
+    Json(crate::daemon::protocol::PausedCapturesResponse {
+        paused_scopes: rt.inspector.list_paused_capture_scopes(),
+    })
+}
+
+async fn api_inspector_set_capture_paused(
+    State(rt): State<Arc<DaemonRuntime>>,
+    Json(req): Json<crate::daemon::protocol::CaptureToggleRequest>,
+) -> Json<crate::daemon::protocol::PausedCapturesResponse> {
+    rt.inspector.set_capture_paused(&req.scope_key, req.paused);
+    Json(crate::daemon::protocol::PausedCapturesResponse {
+        paused_scopes: rt.inspector.list_paused_capture_scopes(),
+    })
+}
+
+async fn api_inspector_stats(State(rt): State<Arc<DaemonRuntime>>) -> impl IntoResponse {
+    Json(rt.inspector.tunnel_stats())
 }
 
 async fn api_inspector_replay(State(rt): State<Arc<DaemonRuntime>>, AxumPath(id): AxumPath<String>) -> Response {
