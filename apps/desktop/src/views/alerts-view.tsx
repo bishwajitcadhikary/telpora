@@ -1,13 +1,14 @@
-import { Bell, Plus, RefreshCw, Send, Trash2 } from 'lucide-react';
+import { Bell, Loader2, Plus, RefreshCw, Send, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 
 import { Badge } from '@telpora/ui/badge';
 import { Button } from '@telpora/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@telpora/ui/card';
 import { Input } from '@telpora/ui/input';
-import { NativeSelect as Select } from '@telpora/ui/native-select';
 import { PageHeader } from '@telpora/ui/page-header';
 import { Switch } from '@telpora/ui/switch';
+import { AppSelect } from '@/components/app-select';
+import { ConfirmDialog } from '@/components/confirm-dialog';
 import {
     cloudAlertsCreate,
     cloudAlertsDelete,
@@ -17,6 +18,13 @@ import {
 } from '@/lib/tauri';
 
 const ALERT_EVENTS = ['tunnel.disconnected', 'quota.warning_80', 'quota.exceeded', 'domain.dns_failed'];
+
+const CHANNEL_OPTIONS = [
+    { value: 'slack', label: 'Slack' },
+    { value: 'discord', label: 'Discord' },
+    { value: 'webhook', label: 'Webhook (HMAC)' },
+    { value: 'email', label: 'Email' },
+];
 
 interface AlertChannelRow {
     id: number;
@@ -37,6 +45,8 @@ export function AlertsView() {
     const [secret, setSecret] = useState('');
     const [events, setEvents] = useState<string[]>([...ALERT_EVENTS]);
     const [loading, setLoading] = useState(false);
+    const [busyKey, setBusyKey] = useState<string | null>(null);
+    const [confirmDelete, setConfirmDelete] = useState<AlertChannelRow | null>(null);
     const [notice, setNotice] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
 
@@ -64,6 +74,7 @@ export function AlertsView() {
     async function handleCreate() {
         if (!name.trim() || !destination.trim()) return;
         setError(null);
+        setBusyKey('create');
         const payload: Record<string, unknown> = {
             name: name.trim(),
             channel_type: channelType,
@@ -86,17 +97,37 @@ export function AlertsView() {
             await refresh();
         } catch (err) {
             setError(String(err));
+        } finally {
+            setBusyKey(null);
         }
     }
 
     async function handleTest(id: number) {
         setError(null);
+        setBusyKey(`test-${id}`);
         try {
             await cloudAlertsTest(id);
             setNotice('Sent test alert ping.');
             await refresh();
         } catch (err) {
             setError(String(err));
+        } finally {
+            setBusyKey(null);
+        }
+    }
+
+    async function handleConfirmDelete() {
+        if (!confirmDelete) return;
+        setBusyKey('delete');
+        try {
+            await cloudAlertsDelete(confirmDelete.id);
+            setNotice(`Deleted alert channel "${confirmDelete.name}".`);
+            setConfirmDelete(null);
+            await refresh();
+        } catch (err) {
+            setError(String(err));
+        } finally {
+            setBusyKey(null);
         }
     }
 
@@ -108,7 +139,7 @@ export function AlertsView() {
                 description="Real-time email, Slack, Discord, and HMAC-SHA256 webhook alerts on tunnel drops, quota spikes, and DNS failures."
                 actions={
                     <Button
-                        variant="ghost"
+                        variant="outline"
                         size="icon"
                         disabled={loading}
                         aria-label="Refresh alert channels"
@@ -120,42 +151,57 @@ export function AlertsView() {
             />
 
             {notice && <div className="rounded-2xl bg-success/10 px-4 py-3 text-xs font-medium text-success">{notice}</div>}
-            {error && <div className="rounded-2xl bg-destructive/12 px-4 py-3 text-xs font-medium text-destructive">{error}</div>}
+            {error && (
+                <div className="rounded-2xl bg-destructive/12 px-4 py-3 text-xs font-medium text-destructive">
+                    {error}
+                </div>
+            )}
 
             <Card>
                 <CardHeader>
                     <CardTitle>Add Alert Channel</CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-3">
-                    <div className="grid grid-cols-12 gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                         <Input
                             placeholder="Channel name (e.g. #ops-alerts)"
                             value={name}
                             onChange={(e) => setName(e.target.value)}
-                            className="col-span-3"
+                            className="min-w-[160px] flex-1"
                         />
-                        <Select value={channelType} onChange={(e) => setChannelType(e.target.value)} className="col-span-2">
-                            <option value="slack">Slack</option>
-                            <option value="discord">Discord</option>
-                            <option value="webhook">Webhook (HMAC)</option>
-                            <option value="email">Email</option>
-                        </Select>
+                        <AppSelect
+                            value={channelType}
+                            onValueChange={setChannelType}
+                            options={CHANNEL_OPTIONS}
+                            className="w-40"
+                            aria-label="Alert channel type"
+                        />
                         <Input
                             placeholder={channelType === 'email' ? 'ops@acme.dev' : 'https://hooks.slack.com/...'}
                             value={destination}
                             onChange={(e) => setDestination(e.target.value)}
-                            className={channelType === 'webhook' ? 'col-span-3 font-mono' : 'col-span-5 font-mono'}
+                            className="min-w-[200px] flex-[1.5] font-mono"
                         />
                         {channelType === 'webhook' && (
                             <Input
                                 placeholder="HMAC signing secret"
                                 value={secret}
                                 onChange={(e) => setSecret(e.target.value)}
-                                className="col-span-2 font-mono"
+                                className="w-44 font-mono"
                             />
                         )}
-                        <Button variant="default" className="col-span-2" onClick={() => void handleCreate()}>
-                            <Plus className="size-3.5" /> Add Channel
+                        <Button
+                            variant="default"
+                            size="default"
+                            disabled={busyKey === 'create' || !name.trim() || !destination.trim()}
+                            onClick={() => void handleCreate()}
+                        >
+                            {busyKey === 'create' ? (
+                                <Loader2 className="size-4 animate-spin" />
+                            ) : (
+                                <Plus className="size-4" />
+                            )}
+                            Add Channel
                         </Button>
                     </div>
                     <div className="flex flex-wrap gap-1.5">
@@ -166,7 +212,7 @@ export function AlertsView() {
                                     key={ev}
                                     type="button"
                                     onClick={() => toggleEvent(ev)}
-                                    className={`cursor-pointer rounded border px-2 py-0.5 font-mono text-[11px] ${
+                                    className={`cursor-pointer rounded-lg border px-2.5 py-1 font-mono text-[11px] ${
                                         active
                                             ? 'border-brand-accent bg-brand-accent/15 text-foreground'
                                             : 'border-border bg-card text-muted-foreground'
@@ -194,11 +240,14 @@ export function AlertsView() {
                             <span>No alert channels configured yet.</span>
                         </div>
                     ) : (
-                        <div className="divide-y divide-border">
+                        <div className="divide-y divide-border/60">
                             {channels.map((c) => (
-                                <div key={c.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-                                    <div className="space-y-1">
-                                        <div className="flex items-center gap-2">
+                                <div
+                                    key={c.id}
+                                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+                                >
+                                    <div className="min-w-0 space-y-1">
+                                        <div className="flex flex-wrap items-center gap-2">
                                             <Switch
                                                 checked={c.is_enabled}
                                                 onCheckedChange={(v) =>
@@ -211,7 +260,7 @@ export function AlertsView() {
                                             <Badge variant="outline" className="font-mono text-[10px] uppercase">
                                                 {c.channel_type}
                                             </Badge>
-                                            <span className="font-mono text-[11px] text-muted-foreground">
+                                            <span className="truncate font-mono text-[11px] text-muted-foreground">
                                                 {c.destination_preview}
                                             </span>
                                         </div>
@@ -222,20 +271,27 @@ export function AlertsView() {
                                             <p className="text-[11px] text-destructive">Last error: {c.last_error}</p>
                                         )}
                                     </div>
-                                    <div className="flex items-center gap-1.5">
-                                        <Button variant="outline" size="xs" onClick={() => void handleTest(c.id)}>
-                                            <Send className="size-3" /> Test Ping
+                                    <div className="flex shrink-0 items-center gap-1.5">
+                                        <Button
+                                            variant="outline"
+                                            size="sm"
+                                            disabled={busyKey === `test-${c.id}`}
+                                            onClick={() => void handleTest(c.id)}
+                                        >
+                                            {busyKey === `test-${c.id}` ? (
+                                                <Loader2 className="size-3.5 animate-spin" />
+                                            ) : (
+                                                <Send className="size-3.5" />
+                                            )}
+                                            Test Ping
                                         </Button>
                                         <Button
                                             variant="ghost"
-                                            size="icon"
-                                            onClick={() =>
-                                                void cloudAlertsDelete(c.id)
-                                                    .then(refresh)
-                                                    .catch((e) => setError(String(e)))
-                                            }
+                                            size="icon-sm"
+                                            aria-label={`Delete ${c.name}`}
+                                            onClick={() => setConfirmDelete(c)}
                                         >
-                                            <Trash2 className="size-3.5 text-muted-foreground" />
+                                            <Trash2 className="size-3.5 text-muted-foreground hover:text-destructive" />
                                         </Button>
                                     </div>
                                 </div>
@@ -244,6 +300,16 @@ export function AlertsView() {
                     )}
                 </CardContent>
             </Card>
+
+            <ConfirmDialog
+                open={Boolean(confirmDelete)}
+                onOpenChange={(open) => !open && setConfirmDelete(null)}
+                title={`Delete alert channel "${confirmDelete?.name ?? ''}"?`}
+                description="This channel will stop receiving tunnel disconnect, quota, and DNS failure alerts."
+                confirmLabel="Delete Channel"
+                busy={busyKey === 'delete'}
+                onConfirm={handleConfirmDelete}
+            />
         </div>
     );
 }

@@ -52,6 +52,44 @@ fn active_tunnel_count(tunnels: &[ManagedTunnelSnapshot]) -> usize {
         .count()
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+struct AppNotificationEvent {
+    kind: &'static str,
+    severity: &'static str,
+    title: String,
+    body: String,
+    entry_id: Option<String>,
+    pause_id: Option<String>,
+    tunnel_name: Option<String>,
+    subdomain: Option<String>,
+}
+
+fn should_send_os_notification(app: &AppHandle, state: &AppState) -> bool {
+    if !state.desktop_prefs().os_notifications {
+        return false;
+    }
+    // Avoid duplicate popups when the user is actively looking at the Telpora Workbench
+    // (in-app actionable notifications handle focused UX directly).
+    if let Some(win) = app.get_webview_window("main")
+        && win.is_focused().unwrap_or(false)
+    {
+        return false;
+    }
+    // On macOS dev runs outside a signed `.app` bundle, UNUserNotificationCenter
+    // attributes alerts to "Terminal" — suppress OS alerts unless packaged inside `.app`.
+    #[cfg(target_os = "macos")]
+    {
+        let in_app_bundle = std::env::current_exe()
+            .ok()
+            .map(|p| p.to_string_lossy().contains(".app/"))
+            .unwrap_or(false);
+        if !in_app_bundle {
+            return false;
+        }
+    }
+    true
+}
+
 fn dispatch_daemon_event(app: &AppHandle, state: &AppState, notified_5xx: &mut HashSet<String>, evt: DaemonEvent) {
     match evt {
         DaemonEvent::Inspector(ievt) => {
@@ -59,15 +97,24 @@ fn dispatch_daemon_event(app: &AppHandle, state: &AppState, notified_5xx: &mut H
             match &ievt {
                 InspectorEvent::BreakpointHit { paused } => {
                     let _ = app.emit("inspector://breakpoint-hit", paused);
-                    let _ = app
-                        .notification()
-                        .builder()
-                        .title("Telpora Breakpoint Paused")
-                        .body(format!(
-                            "{} {} matched rule `{}`",
-                            paused.method, paused.path, paused.rule_name
-                        ))
-                        .show();
+                    let title = "Breakpoint Paused".to_owned();
+                    let body = format!("{} {} matched rule `{}`", paused.method, paused.path, paused.rule_name);
+                    let _ = app.emit(
+                        "app://notification",
+                        &AppNotificationEvent {
+                            kind: "breakpoint",
+                            severity: "warning",
+                            title: title.clone(),
+                            body: body.clone(),
+                            entry_id: None,
+                            pause_id: Some(paused.id.clone()),
+                            tunnel_name: Some(paused.tunnel_key.clone()),
+                            subdomain: None,
+                        },
+                    );
+                    if should_send_os_notification(app, state) {
+                        let _ = app.notification().builder().title(&title).body(&body).show();
+                    }
                 }
                 InspectorEvent::EntryUpdated { entry } => {
                     if let Some(status) = entry.status
@@ -79,12 +126,24 @@ fn dispatch_daemon_event(app: &AppHandle, state: &AppState, notified_5xx: &mut H
                             notified_5xx.insert(entry.id.clone());
                         }
                         if state.desktop_prefs().notify_on_5xx {
-                            let _ = app
-                                .notification()
-                                .builder()
-                                .title(format!("HTTP {status} on {}", entry.tunnel_key))
-                                .body(format!("{} {}", entry.method, entry.path))
-                                .show();
+                            let title = format!("HTTP {status} on {}", entry.tunnel_key);
+                            let body = format!("{} {}", entry.method, entry.path);
+                            let _ = app.emit(
+                                "app://notification",
+                                &AppNotificationEvent {
+                                    kind: "http_5xx",
+                                    severity: "error",
+                                    title: title.clone(),
+                                    body: body.clone(),
+                                    entry_id: Some(entry.id.clone()),
+                                    pause_id: None,
+                                    tunnel_name: Some(entry.tunnel_key.clone()),
+                                    subdomain: None,
+                                },
+                            );
+                            if should_send_os_notification(app, state) {
+                                let _ = app.notification().builder().title(&title).body(&body).show();
+                            }
                         }
                     }
                 }
@@ -100,12 +159,23 @@ fn dispatch_daemon_event(app: &AppHandle, state: &AppState, notified_5xx: &mut H
                 }
                 TunnelManagerEvent::Disconnected { name, reason, .. } => {
                     if state.desktop_prefs().notify_on_disconnect {
-                        let _ = app
-                            .notification()
-                            .builder()
-                            .title(format!("Tunnel `{name}` Disconnected"))
-                            .body(reason)
-                            .show();
+                        let title = format!("Tunnel `{name}` Disconnected");
+                        let _ = app.emit(
+                            "app://notification",
+                            &AppNotificationEvent {
+                                kind: "disconnect",
+                                severity: "warning",
+                                title: title.clone(),
+                                body: reason.clone(),
+                                entry_id: None,
+                                pause_id: None,
+                                tunnel_name: Some(name.clone()),
+                                subdomain: None,
+                            },
+                        );
+                        if should_send_os_notification(app, state) {
+                            let _ = app.notification().builder().title(&title).body(reason).show();
+                        }
                     }
                 }
                 TunnelManagerEvent::InboxReplaying {
@@ -114,12 +184,24 @@ fn dispatch_daemon_event(app: &AppHandle, state: &AppState, notified_5xx: &mut H
                     ..
                 } => {
                     if state.desktop_prefs().notify_on_inbox_replay {
-                        let _ = app
-                            .notification()
-                            .builder()
-                            .title("Cloud Webhook Inbox Replaying")
-                            .body(format!("Replaying {queued_count} queued webhook(s) to `{subdomain}`"))
-                            .show();
+                        let title = "Cloud Webhook Inbox Replaying".to_owned();
+                        let body = format!("Replaying {queued_count} queued webhook(s) to `{subdomain}`");
+                        let _ = app.emit(
+                            "app://notification",
+                            &AppNotificationEvent {
+                                kind: "inbox_replay",
+                                severity: "info",
+                                title: title.clone(),
+                                body: body.clone(),
+                                entry_id: None,
+                                pause_id: None,
+                                tunnel_name: None,
+                                subdomain: Some(subdomain.clone()),
+                            },
+                        );
+                        if should_send_os_notification(app, state) {
+                            let _ = app.notification().builder().title(&title).body(&body).show();
+                        }
                     }
                 }
                 TunnelManagerEvent::Error { .. } => {}
@@ -260,6 +342,7 @@ pub fn run() {
             commands::auth::auth_poll_device_flow,
             commands::auth::auth_set_token,
             commands::auth::auth_logout,
+            commands::auth::auth_switch_console_url,
             // Tunnels & Service Discovery
             commands::tunnels::tunnels_list,
             commands::tunnels::tunnels_start_http,
@@ -325,6 +408,7 @@ pub fn run() {
             // Settings, CLI Auto-Installer, Decoder Studio, Updater & Windows
             commands::system::settings_get,
             commands::system::settings_save,
+            commands::system::daemon_info,
             commands::system::cli_status,
             commands::system::cli_install,
             commands::system::cli_uninstall,

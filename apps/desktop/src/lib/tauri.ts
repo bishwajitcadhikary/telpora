@@ -8,6 +8,7 @@ import type {
     BreakpointResolution,
     BreakpointRule,
     CliInstallStatus,
+    DaemonRuntimeInfo,
     DecodedWebhook,
     DecoderSummary,
     DesktopPreferences,
@@ -111,6 +112,8 @@ export const authPollDeviceFlow = (deviceCode: string, controlUrl?: string) =>
 export const authSetToken = (token: string, controlUrl?: string) =>
     call<Record<string, unknown>>('auth_set_token', { token, controlUrl: controlUrl ?? null });
 export const authLogout = () => call<void>('auth_logout');
+export const authSwitchConsoleUrl = (controlUrl: string) =>
+    call<DesktopSettingsResponse>('auth_switch_console_url', { controlUrl });
 
 // ---------------------------------------------------------------------------
 // Tunnels & Local Service Discovery
@@ -250,6 +253,7 @@ export const regionsProbe = () => call<ProbedRegionsPayload>('regions_probe');
 // ---------------------------------------------------------------------------
 
 export const settingsGet = () => call<DesktopSettingsResponse>('settings_get');
+export const daemonInfo = () => call<DaemonRuntimeInfo>('daemon_info');
 export const settingsSave = (update: {
     control_url?: string;
     default_region?: string;
@@ -313,7 +317,86 @@ function mockFallback<T>(cmd: string, _args?: Record<string, unknown>): T {
                 detail: 'Vite Dev Server (:5173)',
             },
         ],
-        inspector_list: [],
+        inspector_list: [
+            {
+                id: 'preview-1',
+                tunnel_key: 'api-dev',
+                public_url: 'https://api-dev.tpl.qd.je',
+                local_target: 'http://127.0.0.1:8000',
+                kind: 'http',
+                method: 'POST',
+                path: '/webhooks/stripe',
+                query: 'env=staging',
+                status: 200,
+                started_at_ms: Date.now() - 42_000,
+                duration_ms: 48,
+                request_headers: [
+                    ['content-type', 'application/json'],
+                    ['stripe-signature', 't=1700000000,v1=demo'],
+                ],
+                response_headers: [['content-type', 'application/json']],
+                request_body: '{"id":"evt_1","type":"invoice.paid","amount":4900,"currency":"usd"}',
+                response_body: '{"received":true,"processed_at":"2026-12-03T15:00:00Z"}',
+                request_body_skipped: null,
+                response_body_skipped: null,
+                webhook: {
+                    id: 'stripe',
+                    title: 'Stripe',
+                    badge_color: '#635bff',
+                    event_label: 'invoice.paid',
+                    event_id: 'evt_1',
+                    summary: [['Amount', '$49.00']],
+                },
+                ws_frames: [],
+                sse_events: [],
+                parent_entry_id: null,
+            },
+            {
+                id: 'preview-2',
+                tunnel_key: 'web-vite',
+                public_url: 'https://web-vite.tpl.qd.je',
+                local_target: 'http://127.0.0.1:5173',
+                kind: 'http',
+                method: 'GET',
+                path: '/assets/app.bundle.js',
+                query: null,
+                status: 200,
+                started_at_ms: Date.now() - 18_000,
+                duration_ms: 12,
+                request_headers: [['accept', '*/*']],
+                response_headers: [['content-type', 'application/javascript']],
+                request_body: null,
+                response_body: 'export const version = "1.0.0";\nconsole.log("Telpora preview");',
+                request_body_skipped: null,
+                response_body_skipped: null,
+                webhook: null,
+                ws_frames: [],
+                sse_events: [],
+                parent_entry_id: null,
+            },
+        ],
+        inspector_diff: {
+            left_id: 'preview-1',
+            right_id: 'preview-2',
+            left_summary: 'POST /webhooks/stripe (200)',
+            right_summary: 'GET /assets/app.bundle.js (200)',
+            status_changed: false,
+            left_status: 200,
+            right_status: 200,
+            request_headers: [
+                { name: 'content-type', kind: 'removed', left: 'application/json', right: null },
+                { name: 'accept', kind: 'added', left: null, right: '*/*' },
+            ],
+            response_headers: [
+                { name: 'content-type', kind: 'changed', left: 'application/json', right: 'application/javascript' },
+            ],
+            request_body: [
+                { kind: 'removed', left_line: 1, right_line: null, left_text: '{"id":"evt_1","type":"invoice.paid"}', right_text: null },
+            ],
+            response_body: [
+                { kind: 'changed', left_line: 1, right_line: 1, left_text: '{"received":true}', right_text: 'export const version = "1.0.0";' },
+            ],
+        },
         breakpoints_list: [],
         breakpoints_paused: [],
         mocks_list: [],
@@ -334,10 +417,38 @@ function mockFallback<T>(cmd: string, _args?: Record<string, unknown>): T {
                 notify_on_5xx: true,
                 notify_on_disconnect: true,
                 notify_on_inbox_replay: true,
+                os_notifications: true,
                 theme: 'system',
                 recent_stack_paths: [],
+                recent_static_folders: [
+                    {
+                        path: '/Users/dev/projects/marketing-site/dist',
+                        name: 'marketing-site/dist',
+                        subdomain: 'marketing-preview',
+                        domain: null,
+                        region: 'auto',
+                        spa: true,
+                        dir_listing: false,
+                        basic_auth: null,
+                        email_auth: [],
+                        last_shared_at_ms: Date.now() - 3600_000,
+                    },
+                ],
             },
             app_version: '0.1.0',
+        },
+        daemon_info: {
+            connected: true,
+            mode: 'embedded',
+            pid: 41820,
+            version: '0.1.0',
+            uptime_secs: 4280,
+            active_tunnels: 0,
+            total_tunnels: 0,
+            inspector_url: 'http://127.0.0.1:4040',
+            socket_path: '~/Library/Application Support/telpora/telporad.sock',
+            config_path: '~/Library/Application Support/telpora/config.toml',
+            log_path: '~/Library/Application Support/telpora/logs/telporad.log',
         },
         regions_probe: {
             default_region: 'us-east',

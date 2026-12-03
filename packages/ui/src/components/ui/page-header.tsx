@@ -30,7 +30,7 @@ export function PageHeader({
           <p className="mt-1 text-sm text-muted-foreground/80">{description}</p>
         )}
       </div>
-      {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </div>
   )
 }

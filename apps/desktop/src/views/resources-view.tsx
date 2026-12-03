@@ -1,15 +1,24 @@
-import { Check, Copy, Globe, Key, Network, Plus, RefreshCw, Shield, Trash2 } from 'lucide-react';
+import { Check, Copy, Globe, Key, Loader2, Network, Plus, RefreshCw, Shield, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 
 import { Badge } from '@telpora/ui/badge';
 import { Button } from '@telpora/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@telpora/ui/card';
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@telpora/ui/dialog';
+import {
+    Dialog,
+    DialogBody,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from '@telpora/ui/dialog';
 import { Input } from '@telpora/ui/input';
 import { PageHeader } from '@telpora/ui/page-header';
-import { Textarea } from '@telpora/ui/textarea';
 import { Switch } from '@telpora/ui/switch';
 import { UnderlineTabs } from '@telpora/ui/underline-tabs';
+import { CodeEditor } from '@/components/code-editor';
+import { ConfirmDialog } from '@/components/confirm-dialog';
 import {
     cloudDomainsCreate,
     cloudDomainsDelete,
@@ -63,6 +72,12 @@ interface TokenItem {
     revoked_at: string | null;
 }
 
+type ConfirmAction =
+    | { kind: 'subdomain'; item: SubdomainItem }
+    | { kind: 'domain'; item: DomainItem }
+    | { kind: 'tcp'; item: TcpPortItem }
+    | { kind: 'token'; item: TokenItem };
+
 export function ResourcesView() {
     const [tab, setTab] = useState<'subdomains' | 'domains' | 'tcp' | 'tokens'>('subdomains');
     const [subdomains, setSubdomains] = useState<SubdomainItem[]>([]);
@@ -70,6 +85,7 @@ export function ResourcesView() {
     const [ports, setPorts] = useState<TcpPortItem[]>([]);
     const [tokens, setTokens] = useState<TokenItem[]>([]);
     const [loading, setLoading] = useState(false);
+    const [busyKey, setBusyKey] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [notice, setNotice] = useState<string | null>(null);
 
@@ -89,6 +105,9 @@ export function ResourcesView() {
     // Custom 404 HTML dialog
     const [editingDomain, setEditingDomain] = useState<DomainItem | null>(null);
     const [errorHtml, setErrorHtml] = useState('');
+
+    // Danger confirmations
+    const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
 
     const refresh = useCallback(async () => {
         setLoading(true);
@@ -121,6 +140,7 @@ export function ResourcesView() {
     async function handleAddSubdomain() {
         if (!newSub.trim()) return;
         setError(null);
+        setBusyKey('add-sub');
         try {
             await cloudSubdomainsCreate(newSub.trim());
             setNewSub('');
@@ -128,6 +148,8 @@ export function ResourcesView() {
             await refresh();
         } catch (err) {
             setError(String(err));
+        } finally {
+            setBusyKey(null);
         }
     }
 
@@ -144,6 +166,7 @@ export function ResourcesView() {
     async function handleAddDomain() {
         if (!newDomain.trim()) return;
         setError(null);
+        setBusyKey('add-domain');
         try {
             await cloudDomainsCreate(newDomain.trim());
             setNewDomain('');
@@ -151,12 +174,29 @@ export function ResourcesView() {
             await refresh();
         } catch (err) {
             setError(String(err));
+        } finally {
+            setBusyKey(null);
+        }
+    }
+
+    async function handleVerifyDomain(id: number) {
+        setError(null);
+        setBusyKey(`verify-${id}`);
+        try {
+            await cloudDomainsVerify(id);
+            setNotice('DNS verification completed.');
+            await refresh();
+        } catch (err) {
+            setError(String(err));
+        } finally {
+            setBusyKey(null);
         }
     }
 
     async function handleSaveErrorHtml() {
         if (!editingDomain) return;
         setError(null);
+        setBusyKey('save-html');
         try {
             await cloudDomainsUpdateErrorPage(editingDomain.id, errorHtml.trim() || null);
             setEditingDomain(null);
@@ -164,11 +204,14 @@ export function ResourcesView() {
             await refresh();
         } catch (err) {
             setError(String(err));
+        } finally {
+            setBusyKey(null);
         }
     }
 
     async function handleAllocateTcp() {
         setError(null);
+        setBusyKey('add-tcp');
         try {
             await cloudTcpPortsAllocate(tcpRegion.trim() || null, tcpLabel.trim() || null);
             setTcpLabel('');
@@ -176,12 +219,15 @@ export function ResourcesView() {
             await refresh();
         } catch (err) {
             setError(String(err));
+        } finally {
+            setBusyKey(null);
         }
     }
 
     async function handleMintToken() {
         if (!tokenName.trim()) return;
         setError(null);
+        setBusyKey('add-token');
         try {
             const res = await cloudTokensCreate(
                 tokenName.trim(),
@@ -195,6 +241,40 @@ export function ResourcesView() {
             await refresh();
         } catch (err) {
             setError(String(err));
+        } finally {
+            setBusyKey(null);
+        }
+    }
+
+    async function handleConfirmDanger() {
+        if (!confirmAction) return;
+        setBusyKey('confirm-del');
+        setError(null);
+        try {
+            switch (confirmAction.kind) {
+                case 'subdomain':
+                    await cloudSubdomainsDelete(confirmAction.item.id);
+                    setNotice(`Released subdomain "${confirmAction.item.subdomain}".`);
+                    break;
+                case 'domain':
+                    await cloudDomainsDelete(confirmAction.item.id);
+                    setNotice(`Deleted custom domain "${confirmAction.item.domain}".`);
+                    break;
+                case 'tcp':
+                    await cloudTcpPortsDelete(confirmAction.item.id);
+                    setNotice(`Released TCP port :${confirmAction.item.port}.`);
+                    break;
+                case 'token':
+                    await cloudTokensDelete(confirmAction.item.id);
+                    setNotice(`Revoked API token "${confirmAction.item.name}".`);
+                    break;
+            }
+            setConfirmAction(null);
+            await refresh();
+        } catch (err) {
+            setError(String(err));
+        } finally {
+            setBusyKey(null);
         }
     }
 
@@ -209,7 +289,7 @@ export function ResourcesView() {
                 description="Manage reserved subdomains, custom domains with On-Demand TLS, static TCP ports, and scoped API tokens."
                 actions={
                     <Button
-                        variant="ghost"
+                        variant="outline"
                         size="icon"
                         disabled={loading}
                         aria-label="Refresh resources"
@@ -220,8 +300,16 @@ export function ResourcesView() {
                 }
             />
 
-            {notice && <div className="mb-5 rounded-2xl bg-success/10 px-4 py-3 text-xs font-medium text-success">{notice}</div>}
-            {error && <div className="mb-5 rounded-2xl bg-destructive/12 px-4 py-3 text-xs font-medium text-destructive">{error}</div>}
+            {notice && (
+                <div className="mb-5 rounded-2xl bg-success/10 px-4 py-3 text-xs font-medium text-success">
+                    {notice}
+                </div>
+            )}
+            {error && (
+                <div className="mb-5 rounded-2xl bg-destructive/12 px-4 py-3 text-xs font-medium text-destructive">
+                    {error}
+                </div>
+            )}
 
             <UnderlineTabs
                 className="mb-6"
@@ -242,214 +330,247 @@ export function ResourcesView() {
 
             {/* Reserved Subdomains */}
             {tab === 'subdomains' && (
-                <div>
-                    <Card>
-                        <CardHeader>
-                            <div>
-                                <CardTitle>Reserved Subdomains</CardTitle>
-                                <CardDescription>Lock permanent subdomains and toggle offline Inbox capture.</CardDescription>
-                            </div>
-                        </CardHeader>
-                        <CardContent className="space-y-3">
-                            <div className="flex gap-2">
-                                <Input
-                                    placeholder="e.g. billing-webhooks"
-                                    value={newSub}
-                                    onChange={(e) => setNewSub(e.target.value)}
-                                    className="font-mono"
-                                />
-                                <Button variant="default" onClick={() => void handleAddSubdomain()}>
-                                    <Plus className="size-3.5" /> Reserve
-                                </Button>
-                            </div>
-                            <div className="divide-y divide-border rounded-md border border-border">
-                                {subdomains.length === 0 ? (
-                                    <p className="py-6 text-center text-xs text-muted-foreground">No reserved subdomains yet.</p>
+                <Card>
+                    <CardHeader>
+                        <div>
+                            <CardTitle>Reserved Subdomains</CardTitle>
+                            <CardDescription>Lock permanent subdomains and toggle offline Inbox capture.</CardDescription>
+                        </div>
+                    </CardHeader>
+                    <CardContent className="space-y-3">
+                        <div className="flex flex-wrap gap-2">
+                            <Input
+                                placeholder="e.g. billing-webhooks"
+                                value={newSub}
+                                onChange={(e) => setNewSub(e.target.value)}
+                                className="min-w-[180px] flex-1 font-mono"
+                            />
+                            <Button
+                                variant="default"
+                                size="default"
+                                disabled={busyKey === 'add-sub' || !newSub.trim()}
+                                onClick={() => void handleAddSubdomain()}
+                            >
+                                {busyKey === 'add-sub' ? (
+                                    <Loader2 className="size-4 animate-spin" />
                                 ) : (
-                                    subdomains.map((s) => (
-                                        <div key={s.id} className="flex items-center justify-between gap-3 px-3 py-2.5">
-                                            <span className="font-mono text-xs font-semibold">{s.subdomain}</span>
-                                            <div className="flex items-center gap-3">
-                                                <label className="flex items-center gap-2 text-xs text-muted-foreground">
-                                                    <Switch
-                                                        checked={Boolean(s.webhook_inbox_enabled)}
-                                                        onCheckedChange={(v) => void handleToggleInbox(s, v)}
-                                                    />
-                                                    Cloud Inbox
-                                                </label>
-                                                <Button
-                                                    variant="ghost"
-                                                    size="icon"
-                                                    onClick={() =>
-                                                        void cloudSubdomainsDelete(s.id)
-                                                            .then(refresh)
-                                                            .catch((e) => setError(String(e)))
-                                                    }
-                                                >
-                                                    <Trash2 className="size-3.5 text-muted-foreground" />
-                                                </Button>
-                                            </div>
-                                        </div>
-                                    ))
+                                    <Plus className="size-4" />
                                 )}
-                            </div>
-                        </CardContent>
-                    </Card>
-                </div>
+                                Reserve
+                            </Button>
+                        </div>
+                        <div className="divide-y divide-border/60 rounded-xl border border-border/70">
+                            {subdomains.length === 0 ? (
+                                <p className="py-6 text-center text-xs text-muted-foreground">
+                                    No reserved subdomains yet.
+                                </p>
+                            ) : (
+                                subdomains.map((s) => (
+                                    <div key={s.id} className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+                                        <span className="selectable font-mono text-xs font-semibold">{s.subdomain}</span>
+                                        <div className="flex items-center gap-3">
+                                            <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                                                <Switch
+                                                    checked={Boolean(s.webhook_inbox_enabled)}
+                                                    onCheckedChange={(v) => void handleToggleInbox(s, v)}
+                                                />
+                                                Cloud Inbox
+                                            </label>
+                                            <Button
+                                                variant="ghost"
+                                                size="icon-sm"
+                                                aria-label={`Delete ${s.subdomain}`}
+                                                onClick={() => setConfirmAction({ kind: 'subdomain', item: s })}
+                                            >
+                                                <Trash2 className="size-3.5 text-muted-foreground hover:text-destructive" />
+                                            </Button>
+                                        </div>
+                                    </div>
+                                ))
+                            )}
+                        </div>
+                    </CardContent>
+                </Card>
             )}
 
             {/* Custom Domains */}
             {tab === 'domains' && (
-                <div>
-                    <Card>
-                        <CardHeader>
-                            <div>
-                                <CardTitle>Custom Domains &amp; On-Demand TLS</CardTitle>
-                                <CardDescription>Bring your own hostname with automatic Caddy TLS certificates and custom offline 404 pages.</CardDescription>
-                            </div>
-                        </CardHeader>
-                        <CardContent className="space-y-3">
-                            <div className="flex gap-2">
-                                <Input
-                                    placeholder="hooks.acme.dev"
-                                    value={newDomain}
-                                    onChange={(e) => setNewDomain(e.target.value)}
-                                    className="font-mono"
-                                />
-                                <Button variant="default" onClick={() => void handleAddDomain()}>
-                                    <Plus className="size-3.5" /> Add Domain
-                                </Button>
-                            </div>
-                            <div className="divide-y divide-border rounded-md border border-border">
-                                {domains.length === 0 ? (
-                                    <p className="py-6 text-center text-xs text-muted-foreground">No custom domains configured.</p>
+                <Card>
+                    <CardHeader>
+                        <div>
+                            <CardTitle>Custom Domains &amp; On-Demand TLS</CardTitle>
+                            <CardDescription>
+                                Bring your own hostname with automatic Caddy TLS certificates and custom offline 404 pages.
+                            </CardDescription>
+                        </div>
+                    </CardHeader>
+                    <CardContent className="space-y-3">
+                        <div className="flex flex-wrap gap-2">
+                            <Input
+                                placeholder="hooks.acme.dev"
+                                value={newDomain}
+                                onChange={(e) => setNewDomain(e.target.value)}
+                                className="min-w-[180px] flex-1 font-mono"
+                            />
+                            <Button
+                                variant="default"
+                                size="default"
+                                disabled={busyKey === 'add-domain' || !newDomain.trim()}
+                                onClick={() => void handleAddDomain()}
+                            >
+                                {busyKey === 'add-domain' ? (
+                                    <Loader2 className="size-4 animate-spin" />
                                 ) : (
-                                    domains.map((d) => (
-                                        <div key={d.id} className="space-y-1.5 px-3 py-3">
-                                            <div className="flex flex-wrap items-center justify-between gap-2">
-                                                <div className="flex items-center gap-2">
-                                                    <span className="font-mono text-xs font-semibold">{d.domain}</span>
-                                                    <Badge variant={d.dns_status === 'verified' ? 'success' : 'warning'}>
-                                                        DNS: {d.dns_status}
-                                                    </Badge>
-                                                    <Badge variant={d.dns_status === 'verified' ? 'success' : 'outline'}>
-                                                        TLS: {d.dns_status === 'verified' ? 'On-Demand Active' : 'Pending DNS'}
-                                                    </Badge>
-                                                </div>
-                                                <div className="flex items-center gap-1.5">
-                                                    <Button
-                                                        variant="outline"
-                                                        size="xs"
-                                                        onClick={() => {
-                                                            setEditingDomain(d);
-                                                            setErrorHtml(d.error_page_html ?? '');
-                                                        }}
-                                                    >
-                                                        Custom 404
-                                                    </Button>
-                                                    <Button
-                                                        variant="outline"
-                                                        size="xs"
-                                                        onClick={() =>
-                                                            void cloudDomainsVerify(d.id)
-                                                                .then(refresh)
-                                                                .catch((e) => setError(String(e)))
-                                                        }
-                                                    >
-                                                        Verify DNS
-                                                    </Button>
-                                                    <Button
-                                                        variant="ghost"
-                                                        size="icon"
-                                                        onClick={() =>
-                                                            void cloudDomainsDelete(d.id)
-                                                                .then(refresh)
-                                                                .catch((e) => setError(String(e)))
-                                                        }
-                                                    >
-                                                        <Trash2 className="size-3.5 text-muted-foreground" />
-                                                    </Button>
-                                                </div>
-                                            </div>
-                                            <p className="selectable font-mono text-[10px] text-muted-foreground">
-                                                TXT `_telpora-verify.{d.domain}` = `{d.verification_token}`
-                                            </p>
-                                        </div>
-                                    ))
+                                    <Plus className="size-4" />
                                 )}
-                            </div>
-                        </CardContent>
-                    </Card>
-                </div>
+                                Add Domain
+                            </Button>
+                        </div>
+                        <div className="divide-y divide-border/60 rounded-xl border border-border/70">
+                            {domains.length === 0 ? (
+                                <p className="py-6 text-center text-xs text-muted-foreground">
+                                    No custom domains configured.
+                                </p>
+                            ) : (
+                                domains.map((d) => (
+                                    <div key={d.id} className="space-y-1.5 px-3.5 py-3">
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <div className="flex flex-wrap items-center gap-2">
+                                                <span className="selectable font-mono text-xs font-semibold">{d.domain}</span>
+                                                <Badge variant={d.dns_status === 'verified' ? 'success' : 'warning'}>
+                                                    DNS: {d.dns_status}
+                                                </Badge>
+                                                <Badge variant={d.dns_status === 'verified' ? 'success' : 'outline'}>
+                                                    TLS: {d.dns_status === 'verified' ? 'On-Demand Active' : 'Pending DNS'}
+                                                </Badge>
+                                            </div>
+                                            <div className="flex items-center gap-1.5">
+                                                <Button
+                                                    variant="outline"
+                                                    size="xs"
+                                                    onClick={() => {
+                                                        setEditingDomain(d);
+                                                        setErrorHtml(d.error_page_html ?? '');
+                                                    }}
+                                                >
+                                                    Custom 404
+                                                </Button>
+                                                <Button
+                                                    variant="outline"
+                                                    size="xs"
+                                                    disabled={busyKey === `verify-${d.id}`}
+                                                    onClick={() => void handleVerifyDomain(d.id)}
+                                                >
+                                                    {busyKey === `verify-${d.id}` && (
+                                                        <Loader2 className="size-3 animate-spin" />
+                                                    )}
+                                                    Verify DNS
+                                                </Button>
+                                                <Button
+                                                    variant="ghost"
+                                                    size="icon-sm"
+                                                    aria-label={`Delete ${d.domain}`}
+                                                    onClick={() => setConfirmAction({ kind: 'domain', item: d })}
+                                                >
+                                                    <Trash2 className="size-3.5 text-muted-foreground hover:text-destructive" />
+                                                </Button>
+                                            </div>
+                                        </div>
+                                        <p className="selectable break-all font-mono text-[10px] text-muted-foreground">
+                                            TXT `_telpora-verify.{d.domain}` = `{d.verification_token}`
+                                        </p>
+                                    </div>
+                                ))
+                            )}
+                        </div>
+                    </CardContent>
+                </Card>
             )}
 
             {/* Static TCP Ports */}
             {tab === 'tcp' && (
-                <div>
-                    <Card>
-                        <CardHeader>
-                            <div>
-                                <CardTitle>Static TCP Ports</CardTitle>
-                                <CardDescription>Allocate stable public TCP endpoints for Postgres, SSH, Redis, or game servers.</CardDescription>
-                            </div>
-                        </CardHeader>
-                        <CardContent className="space-y-3">
-                            <div className="grid grid-cols-12 gap-2">
-                                <Input
-                                    placeholder="Label (e.g. Staging Postgres)"
-                                    value={tcpLabel}
-                                    onChange={(e) => setTcpLabel(e.target.value)}
-                                    className="col-span-6"
-                                />
-                                <Input
-                                    placeholder="Region (optional)"
-                                    value={tcpRegion}
-                                    onChange={(e) => setTcpRegion(e.target.value)}
-                                    className="col-span-4 font-mono"
-                                />
-                                <Button variant="default" className="col-span-2" onClick={() => void handleAllocateTcp()}>
-                                    <Plus className="size-3.5" /> Allocate
-                                </Button>
-                            </div>
-                            <div className="divide-y divide-border rounded-md border border-border">
-                                {ports.length === 0 ? (
-                                    <p className="py-6 text-center text-xs text-muted-foreground">No static TCP ports allocated.</p>
+                <Card>
+                    <CardHeader>
+                        <div>
+                            <CardTitle>Static TCP Ports</CardTitle>
+                            <CardDescription>
+                                Allocate stable public TCP endpoints for Postgres, SSH, Redis, or game servers.
+                            </CardDescription>
+                        </div>
+                    </CardHeader>
+                    <CardContent className="space-y-3">
+                        <div className="flex flex-wrap gap-2">
+                            <Input
+                                placeholder="Label (e.g. Staging Postgres)"
+                                value={tcpLabel}
+                                onChange={(e) => setTcpLabel(e.target.value)}
+                                className="min-w-[180px] flex-1"
+                            />
+                            <Input
+                                placeholder="Region (optional)"
+                                value={tcpRegion}
+                                onChange={(e) => setTcpRegion(e.target.value)}
+                                className="w-40 font-mono"
+                            />
+                            <Button
+                                variant="default"
+                                size="default"
+                                disabled={busyKey === 'add-tcp'}
+                                onClick={() => void handleAllocateTcp()}
+                            >
+                                {busyKey === 'add-tcp' ? (
+                                    <Loader2 className="size-4 animate-spin" />
                                 ) : (
-                                    ports.map((p) => (
-                                        <div key={p.id} className="flex items-center justify-between px-3 py-2.5">
-                                            <div className="flex items-center gap-2">
-                                                <Badge variant="success" className="font-mono">:{p.port}</Badge>
-                                                <span className="text-xs font-medium">{p.label ?? 'Static Port'}</span>
-                                                <span className="font-mono text-[11px] text-muted-foreground">{p.region}</span>
-                                            </div>
-                                            <Button
-                                                variant="ghost"
-                                                size="icon"
-                                                onClick={() =>
-                                                    void cloudTcpPortsDelete(p.id)
-                                                        .then(refresh)
-                                                        .catch((e) => setError(String(e)))
-                                                }
-                                            >
-                                                <Trash2 className="size-3.5 text-muted-foreground" />
-                                            </Button>
-                                        </div>
-                                    ))
+                                    <Plus className="size-4" />
                                 )}
-                            </div>
-                        </CardContent>
-                    </Card>
-                </div>
+                                Allocate
+                            </Button>
+                        </div>
+                        <div className="divide-y divide-border/60 rounded-xl border border-border/70">
+                            {ports.length === 0 ? (
+                                <p className="py-6 text-center text-xs text-muted-foreground">
+                                    No static TCP ports allocated.
+                                </p>
+                            ) : (
+                                ports.map((p) => (
+                                    <div key={p.id} className="flex items-center justify-between px-3.5 py-2.5">
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            <Badge variant="success" className="font-mono">
+                                                :{p.port}
+                                            </Badge>
+                                            <span className="text-xs font-medium">{p.label ?? 'Static Port'}</span>
+                                            <span className="font-mono text-[11px] text-muted-foreground">
+                                                {p.region}
+                                            </span>
+                                        </div>
+                                        <Button
+                                            variant="ghost"
+                                            size="icon-sm"
+                                            aria-label={`Release port ${p.port}`}
+                                            onClick={() => setConfirmAction({ kind: 'tcp', item: p })}
+                                        >
+                                            <Trash2 className="size-3.5 text-muted-foreground hover:text-destructive" />
+                                        </Button>
+                                    </div>
+                                ))
+                            )}
+                        </div>
+                    </CardContent>
+                </Card>
             )}
 
             {/* Scoped API Tokens */}
             {tab === 'tokens' && (
                 <div className="space-y-4">
                     {mintedPlainToken && (
-                        <div className="flex items-center justify-between gap-3 rounded-lg border border-brand-accent bg-brand-accent/12 p-3">
-                            <div className="min-w-0">
-                                <p className="text-xs font-semibold">Copy your new API token now — it won’t be shown again:</p>
-                                <code className="selectable mt-1 block truncate font-mono text-xs">{mintedPlainToken}</code>
+                        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-success/40 bg-success/10 p-3.5">
+                            <div className="min-w-0 flex-1">
+                                <p className="text-xs font-semibold">
+                                    Copy your new API token now — it won&apos;t be shown again:
+                                </p>
+                                <code className="selectable mt-1 block truncate font-mono text-xs">
+                                    {mintedPlainToken}
+                                </code>
                             </div>
                             <Button
                                 variant="default"
@@ -470,32 +591,44 @@ export function ResourcesView() {
                         <CardHeader>
                             <div>
                                 <CardTitle>Scoped API Tokens</CardTitle>
-                                <CardDescription>Issue least-privilege tokens restricted by scope, subdomain, and expiration.</CardDescription>
+                                <CardDescription>
+                                    Issue least-privilege tokens restricted by scope, subdomain, and expiration.
+                                </CardDescription>
                             </div>
                         </CardHeader>
                         <CardContent className="space-y-3">
-                            <div className="grid grid-cols-12 gap-2">
+                            <div className="flex flex-wrap gap-2">
                                 <Input
                                     placeholder="Token name (e.g. GitHub Actions CI)"
                                     value={tokenName}
                                     onChange={(e) => setTokenName(e.target.value)}
-                                    className="col-span-5"
+                                    className="min-w-[180px] flex-1"
                                 />
                                 <Input
                                     placeholder="Allowed subdomains (optional)"
                                     value={tokenSubs}
                                     onChange={(e) => setTokenSubs(e.target.value)}
-                                    className="col-span-3 font-mono"
+                                    className="w-48 font-mono"
                                 />
                                 <Input
                                     type="number"
-                                    placeholder="Expires days"
+                                    placeholder="Days"
                                     value={tokenDays}
                                     onChange={(e) => setTokenDays(e.target.value)}
-                                    className="col-span-2 font-mono"
+                                    className="w-24 font-mono"
                                 />
-                                <Button variant="default" className="col-span-2" onClick={() => void handleMintToken()}>
-                                    <Plus className="size-3.5" /> Issue
+                                <Button
+                                    variant="default"
+                                    size="default"
+                                    disabled={busyKey === 'add-token' || !tokenName.trim()}
+                                    onClick={() => void handleMintToken()}
+                                >
+                                    {busyKey === 'add-token' ? (
+                                        <Loader2 className="size-4 animate-spin" />
+                                    ) : (
+                                        <Plus className="size-4" />
+                                    )}
+                                    Issue
                                 </Button>
                             </div>
                             <div className="flex flex-wrap gap-1.5">
@@ -506,7 +639,7 @@ export function ResourcesView() {
                                             key={sc}
                                             type="button"
                                             onClick={() => toggleScope(sc)}
-                                            className={`cursor-pointer rounded border px-2 py-0.5 font-mono text-[11px] ${
+                                            className={`cursor-pointer rounded-lg border px-2.5 py-1 font-mono text-[11px] ${
                                                 active
                                                     ? 'border-brand-accent bg-brand-accent/15 text-foreground'
                                                     : 'border-border bg-card text-muted-foreground'
@@ -518,14 +651,19 @@ export function ResourcesView() {
                                 })}
                             </div>
 
-                            <div className="divide-y divide-border rounded-md border border-border">
+                            <div className="divide-y divide-border/60 rounded-xl border border-border/70">
                                 {tokens.length === 0 ? (
-                                    <p className="py-6 text-center text-xs text-muted-foreground">No API tokens found.</p>
+                                    <p className="py-6 text-center text-xs text-muted-foreground">
+                                        No API tokens found.
+                                    </p>
                                 ) : (
                                     tokens.map((t) => (
-                                        <div key={t.id} className="flex items-center justify-between gap-2 px-3 py-2.5">
-                                            <div className="space-y-0.5">
-                                                <div className="flex items-center gap-2">
+                                        <div
+                                            key={t.id}
+                                            className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5"
+                                        >
+                                            <div className="min-w-0 space-y-0.5">
+                                                <div className="flex flex-wrap items-center gap-2">
                                                     <span className="text-xs font-semibold">{t.name}</span>
                                                     <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px]">
                                                         {t.token_prefix}…
@@ -541,11 +679,7 @@ export function ResourcesView() {
                                                     variant="ghost"
                                                     size="xs"
                                                     className="text-destructive hover:bg-destructive/10"
-                                                    onClick={() =>
-                                                        void cloudTokensDelete(t.id)
-                                                            .then(refresh)
-                                                            .catch((e) => setError(String(e)))
-                                                    }
+                                                    onClick={() => setConfirmAction({ kind: 'token', item: t })}
                                                 >
                                                     Revoke
                                                 </Button>
@@ -559,24 +693,64 @@ export function ResourcesView() {
                 </div>
             )}
 
+            {/* Custom 404 HTML Modal with CodeMirror */}
             <Dialog open={Boolean(editingDomain)} onOpenChange={(open) => !open && setEditingDomain(null)}>
-                <DialogContent className="max-w-lg">
+                <DialogContent className="max-w-2xl">
                     <DialogHeader>
                         <DialogTitle>Custom Offline 404 HTML — {editingDomain?.domain}</DialogTitle>
+                        <DialogDescription>
+                            Served by Telpora Edge whenever this custom domain has no active tunnel connected.
+                        </DialogDescription>
                     </DialogHeader>
-                    <Textarea
-                        rows={8}
-                        value={errorHtml}
-                        onChange={(e) => setErrorHtml(e.target.value)}
-                        placeholder="<h1>Service offline — check back shortly</h1>"
-                        className="font-mono text-[11px]"
-                    />
+                    <DialogBody>
+                        <CodeEditor
+                            value={errorHtml}
+                            onChange={setErrorHtml}
+                            language="html"
+                            minHeight="240px"
+                            maxHeight="420px"
+                            placeholder="<h1>Service offline — check back shortly</h1>"
+                        />
+                    </DialogBody>
                     <DialogFooter>
-                        <Button variant="outline" onClick={() => setEditingDomain(null)}>Cancel</Button>
-                        <Button variant="default" onClick={() => void handleSaveErrorHtml()}>Save HTML</Button>
+                        <Button variant="outline" onClick={() => setEditingDomain(null)}>
+                            Cancel
+                        </Button>
+                        <Button
+                            variant="default"
+                            disabled={busyKey === 'save-html'}
+                            onClick={() => void handleSaveErrorHtml()}
+                        >
+                            {busyKey === 'save-html' && <Loader2 className="size-4 animate-spin" />}
+                            Save HTML
+                        </Button>
                     </DialogFooter>
                 </DialogContent>
             </Dialog>
+
+            <ConfirmDialog
+                open={Boolean(confirmAction)}
+                onOpenChange={(open) => !open && setConfirmAction(null)}
+                title={
+                    confirmAction?.kind === 'subdomain'
+                        ? `Release subdomain "${confirmAction.item.subdomain}"?`
+                        : confirmAction?.kind === 'domain'
+                          ? `Delete custom domain "${confirmAction.item.domain}"?`
+                          : confirmAction?.kind === 'tcp'
+                            ? `Release static TCP port :${confirmAction.item.port}?`
+                            : confirmAction?.kind === 'token'
+                              ? `Revoke API token "${confirmAction.item.name}"?`
+                              : 'Confirm action'
+                }
+                description={
+                    confirmAction?.kind === 'token'
+                        ? 'Any CLI sessions, CI workflows, or Desktop instances using this token will lose access immediately.'
+                        : 'This cloud resource will be removed from your workspace immediately.'
+                }
+                confirmLabel={confirmAction?.kind === 'token' ? 'Revoke Token' : 'Delete'}
+                busy={busyKey === 'confirm-del'}
+                onConfirm={handleConfirmDanger}
+            />
         </div>
     );
 }

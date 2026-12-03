@@ -2,42 +2,52 @@ import { formatBytes } from '@telpora/shared/format';
 import { Badge } from '@telpora/ui/badge';
 import { Button } from '@telpora/ui/button';
 import { Input } from '@telpora/ui/input';
-import { NativeSelect as Select } from '@telpora/ui/native-select';
 import { PageHeader } from '@telpora/ui/page-header';
 import { Switch } from '@telpora/ui/switch';
-import { Textarea } from '@telpora/ui/textarea';
 import {
+    Activity,
     Bell,
     Check,
+    CheckCircle2,
     Code2,
+    Copy,
+    Cpu,
     Download,
     ExternalLink,
     Globe,
     KeyRound,
+    Loader2,
     LogOut,
     Palette,
     Play,
     Plus,
     RefreshCw,
+    ShieldCheck,
     SlidersHorizontal,
     Sparkles,
     Terminal,
     Trash2,
     User,
 } from 'lucide-react';
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { AppSelect } from '@/components/app-select';
+import { CodeEditor } from '@/components/code-editor';
+import { ConfirmDialog } from '@/components/confirm-dialog';
 import {
     appCheckUpdate,
     authLogout,
     authPollDeviceFlow,
     authSetToken,
     authStartDeviceFlow,
+    authSwitchConsoleUrl,
     authWhoami,
     cliInstall,
     cliStatus,
     cliUninstall,
     cloudUsage,
+    copyToClipboard,
+    daemonInfo,
     decodersDelete,
     decodersList,
     decodersSave,
@@ -47,6 +57,7 @@ import {
 } from '@/lib/tauri';
 import type {
     CliInstallStatus,
+    DaemonRuntimeInfo,
     DecodedWebhook,
     DecoderSummary,
     DesktopPreferences,
@@ -62,6 +73,7 @@ interface SettingsViewProps {
     settings: DesktopSettingsResponse;
     entries: TrafficEntry[];
     onSettingsUpdated: (next: DesktopSettingsResponse) => void;
+    onConsoleSwitched: (next: DesktopSettingsResponse) => void;
 }
 
 const SAMPLE_CUSTOM_DECODER = `id = "acme-billing"
@@ -80,6 +92,17 @@ id_json_path = "$.id"
 label = "Customer"
 json_path = "$.data.customer_email"
 `;
+
+function formatUptime(secs: number): string {
+    if (secs < 60) return `${secs}s`;
+    const mins = Math.floor(secs / 60);
+    if (mins < 60) return `${mins}m`;
+    const hrs = Math.floor(mins / 60);
+    const remMins = mins % 60;
+    if (hrs < 24) return `${hrs}h ${remMins}m`;
+    const days = Math.floor(hrs / 24);
+    return `${days}d ${hrs % 24}h`;
+}
 
 function SectionCard({
     icon,
@@ -106,7 +129,7 @@ function SectionCard({
                         {description && <p className="mt-0.5 text-xs text-muted-foreground">{description}</p>}
                     </div>
                 </div>
-                {action && <div className="flex shrink-0 items-center gap-2">{action}</div>}
+                {action && <div className="flex shrink-0 flex-wrap items-center gap-2">{action}</div>}
             </div>
             <div className="p-5">{children}</div>
         </section>
@@ -135,7 +158,32 @@ function ToggleRow({
     );
 }
 
-/** Miniature live theme preview card (Openship AppearanceSetting pattern) */
+function QuotaTile({ label, used, limit }: { label: string; used: number; limit: number | null | undefined }) {
+    const hasLimit = typeof limit === 'number' && limit > 0;
+    const pct = hasLimit ? Math.min(100, Math.round((used / limit) * 100)) : 0;
+    return (
+        <div className="rounded-xl border border-border/60 bg-background/60 p-3.5">
+            <p className="text-[11px] font-medium text-muted-foreground">{label}</p>
+            <div className="mt-1 flex items-baseline justify-between gap-2">
+                <span className="text-lg font-semibold tabular-nums text-foreground">{used}</span>
+                <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                    {hasLimit ? `/ ${limit}` : 'Unlimited'}
+                </span>
+            </div>
+            {hasLimit && (
+                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                    <div
+                        className={`h-full rounded-full transition-all ${
+                            pct >= 90 ? 'bg-destructive' : pct >= 75 ? 'bg-amber-500' : 'bg-success-solid'
+                        }`}
+                        style={{ width: `${Math.max(used > 0 ? 6 : 0, pct)}%` }}
+                    />
+                </div>
+            )}
+        </div>
+    );
+}
+
 function ThemeMiniPreview({ mode }: { mode: 'light' | 'dark' }) {
     const isLight = mode === 'light';
     const bg = isLight ? '#f9f9f9' : '#101010';
@@ -182,12 +230,14 @@ const SETTINGS_NAV: { id: SettingsSectionId; label: string; icon: ReactNode }[] 
     { id: 'updates', label: 'Updates', icon: <Download className="size-4" /> },
 ];
 
-export function SettingsView({ settings, entries, onSettingsUpdated }: SettingsViewProps) {
+export function SettingsView({ settings, entries, onSettingsUpdated, onConsoleSwitched }: SettingsViewProps) {
     const [section, setSection] = useState<SettingsSectionId>('account');
-    const [controlUrl, setControlUrl] = useState(settings.control_url);
+    const [consoleUrl, setConsoleUrl] = useState(settings.control_url);
     const [manualToken, setManualToken] = useState('');
     const [whoami, setWhoami] = useState<Record<string, unknown> | null>(null);
     const [usage, setUsage] = useState<Record<string, unknown> | null>(null);
+    const [daemon, setDaemon] = useState<DaemonRuntimeInfo | null>(null);
+    const [refreshingAccount, setRefreshingAccount] = useState(false);
     const [deviceSession, setDeviceSession] = useState<DeviceCodeSession | null>(null);
     const [deviceStatus, setDeviceStatus] = useState<string | null>(null);
     const pollRef = useRef<number | null>(null);
@@ -200,22 +250,49 @@ export function SettingsView({ settings, entries, onSettingsUpdated }: SettingsV
     const [testOutput, setTestOutput] = useState<DecodedWebhook | null | undefined>(undefined);
     const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
 
+    const [busyAction, setBusyAction] = useState<string | null>(null);
+    const [copiedKey, setCopiedKey] = useState<string | null>(null);
     const [notice, setNotice] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
 
-    const loadExtras = useCallback(async () => {
-        const [c, d] = await Promise.all([cliStatus(), decodersList()]);
-        setCli(c);
-        setDecoders(d);
+    // Confirmation dialogs for dangerous actions
+    const [confirmSwitchConsole, setConfirmSwitchConsole] = useState(false);
+    const [confirmSignOut, setConfirmSignOut] = useState(false);
+    const [confirmUnlinkCli, setConfirmUnlinkCli] = useState(false);
+    const [confirmDeleteDecoder, setConfirmDeleteDecoder] = useState<DecoderSummary | null>(null);
 
-        if (settings.has_auth_token) {
-            authWhoami().then(setWhoami).catch(() => setWhoami(null));
-            cloudUsage().then(setUsage).catch(() => setUsage(null));
-        } else {
-            setWhoami(null);
-            setUsage(null);
+    // Keep Console URL input synced whenever persisted settings change
+    useEffect(() => {
+        setConsoleUrl(settings.control_url);
+    }, [settings.control_url]);
+
+    const loadExtras = useCallback(async () => {
+        setRefreshingAccount(true);
+        try {
+            const [c, d, dInfo] = await Promise.all([
+                cliStatus(),
+                decodersList(),
+                daemonInfo().catch(() => null),
+            ]);
+            setCli(c);
+            setDecoders(d);
+            setDaemon(dInfo);
+
+            if (settings.has_auth_token) {
+                const [w, u] = await Promise.all([
+                    authWhoami().catch(() => null),
+                    cloudUsage().catch(() => null),
+                ]);
+                setWhoami(w);
+                setUsage(u);
+            } else {
+                setWhoami(null);
+                setUsage(null);
+            }
+        } finally {
+            setRefreshingAccount(false);
         }
-    }, [settings.has_auth_token]);
+    }, [settings.has_auth_token, settings.control_url]);
 
     useEffect(() => {
         void loadExtras();
@@ -224,24 +301,57 @@ export function SettingsView({ settings, entries, onSettingsUpdated }: SettingsV
         };
     }, [loadExtras]);
 
+    const normalizedCurrentUrl = settings.control_url.trim().replace(/\/+$/, '');
+    const normalizedDraftUrl = consoleUrl.trim().replace(/\/+$/, '');
+    const consoleUrlDirty = normalizedDraftUrl.length > 0 && normalizedDraftUrl !== normalizedCurrentUrl;
+
+    async function handleCopyText(key: string, val: string) {
+        await copyToClipboard(val);
+        setCopiedKey(key);
+        window.setTimeout(() => setCopiedKey((c) => (c === key ? null : c)), 1400);
+    }
+
+    async function handleConfirmSwitchConsole() {
+        setError(null);
+        setBusyAction('switch-console');
+        try {
+            if (pollRef.current) window.clearInterval(pollRef.current);
+            setDeviceSession(null);
+            setDeviceStatus(null);
+            const fresh = await authSwitchConsoleUrl(normalizedDraftUrl);
+            setWhoami(null);
+            setUsage(null);
+            setManualToken('');
+            setConfirmSwitchConsole(false);
+            onConsoleSwitched(fresh);
+            setNotice(`Switched Console URL to ${fresh.control_url}. Previous session and tunnels were cleared.`);
+        } catch (err) {
+            setError(String(err));
+        } finally {
+            setBusyAction(null);
+        }
+    }
+
     async function handleStartDeviceLogin() {
         setError(null);
+        setBusyAction('device-login');
         setDeviceStatus('Initiating browser login…');
         try {
-            const session = await authStartDeviceFlow(controlUrl);
+            const targetUrl = settings.control_url;
+            const session = await authStartDeviceFlow(targetUrl);
             setDeviceSession(session);
             setDeviceStatus(`Waiting for approval of code ${session.user_code}…`);
             await openExternalUrl(session.verification_uri_complete);
 
             if (pollRef.current) window.clearInterval(pollRef.current);
             pollRef.current = window.setInterval(async () => {
-                const res = await authPollDeviceFlow(session.device_code, controlUrl);
+                const res = await authPollDeviceFlow(session.device_code, targetUrl);
                 if (res.status === 'approved') {
                     if (pollRef.current) window.clearInterval(pollRef.current);
                     setDeviceSession(null);
                     setDeviceStatus(null);
                     setNotice('Signed in via Device Flow.');
-                    const next = await settingsSave({ control_url: controlUrl });
+                    const next = await settingsSave({ control_url: targetUrl });
                     if (next?.desktop) onSettingsUpdated(next);
                 } else if (res.status === 'denied' || res.status === 'expired' || res.status === 'error') {
                     if (pollRef.current) window.clearInterval(pollRef.current);
@@ -252,35 +362,48 @@ export function SettingsView({ settings, entries, onSettingsUpdated }: SettingsV
         } catch (err) {
             setError(String(err));
             setDeviceStatus(null);
+        } finally {
+            setBusyAction(null);
         }
     }
 
     async function handleManualSignIn() {
         if (!manualToken.trim()) return;
         setError(null);
+        setBusyAction('manual-signin');
         try {
-            const w = await authSetToken(manualToken.trim(), controlUrl);
+            const w = await authSetToken(manualToken.trim(), settings.control_url);
             setWhoami(w);
             setManualToken('');
-            setNotice('API token verified and saved to ~/.config/telpora/config.toml.');
-            const next = await settingsSave({ control_url: controlUrl });
+            setNotice('API token verified and saved securely.');
+            const next = await settingsSave({ control_url: settings.control_url });
             if (next?.desktop) onSettingsUpdated(next);
         } catch (err) {
             setError(String(err));
+        } finally {
+            setBusyAction(null);
         }
     }
 
-    async function handleLogout() {
-        await authLogout();
-        setWhoami(null);
-        setUsage(null);
-        const next = await settingsSave({});
-        if (next?.desktop) {
-            onSettingsUpdated(next);
-        } else {
-            onSettingsUpdated({ ...settings, has_auth_token: false, auth_token_masked: '' });
+    async function handleConfirmSignOut() {
+        setBusyAction('signout');
+        try {
+            await authLogout();
+            setWhoami(null);
+            setUsage(null);
+            const next = await settingsSave({});
+            if (next?.desktop) {
+                onSettingsUpdated(next);
+            } else {
+                onSettingsUpdated({ ...settings, has_auth_token: false, auth_token_masked: '' });
+            }
+            setConfirmSignOut(false);
+            setNotice('Signed out and stopped active tunnels.');
+        } catch (err) {
+            setError(String(err));
+        } finally {
+            setBusyAction(null);
         }
-        setNotice('Signed out.');
     }
 
     async function updateDesktopPref<K extends keyof DesktopPreferences>(key: K, value: DesktopPreferences[K]) {
@@ -292,19 +415,67 @@ export function SettingsView({ settings, entries, onSettingsUpdated }: SettingsV
         onSettingsUpdated(next?.desktop ? next : { ...settings, desktop: nextDesktop });
     }
 
+    async function handleInstallCli() {
+        setBusyAction('cli-install');
+        setError(null);
+        try {
+            const s = await cliInstall();
+            setCli(s);
+            setNotice('Installed telpora CLI symlink onto PATH.');
+        } catch (e) {
+            setError(String(e));
+        } finally {
+            setBusyAction(null);
+        }
+    }
+
+    async function handleConfirmUnlinkCli() {
+        setBusyAction('cli-unlink');
+        setError(null);
+        try {
+            const s = await cliUninstall();
+            setCli(s);
+            setConfirmUnlinkCli(false);
+            setNotice('Removed Desktop-managed CLI symlink.');
+        } catch (e) {
+            setError(String(e));
+        } finally {
+            setBusyAction(null);
+        }
+    }
+
     async function handleSaveDecoder() {
         setError(null);
+        setBusyAction('save-decoder');
         try {
             const saved = await decodersSave(selectedDecoderStem, decoderToml);
             setNotice(`Saved custom decoder "${saved.title}" and hot-reloaded Inspector.`);
             setDecoders(await decodersList());
         } catch (err) {
             setError(String(err));
+        } finally {
+            setBusyAction(null);
+        }
+    }
+
+    async function handleConfirmDeleteDecoder() {
+        if (!confirmDeleteDecoder) return;
+        setBusyAction('del-decoder');
+        try {
+            await decodersDelete(confirmDeleteDecoder.id);
+            setDecoders(await decodersList());
+            setConfirmDeleteDecoder(null);
+            setNotice(`Deleted custom decoder "${confirmDeleteDecoder.title}".`);
+        } catch (err) {
+            setError(String(err));
+        } finally {
+            setBusyAction(null);
         }
     }
 
     async function handleTestDecoder() {
         setError(null);
+        setBusyAction('test-decoder');
         try {
             const res = await decodersTest({
                 rawToml: decoderToml,
@@ -316,46 +487,83 @@ export function SettingsView({ settings, entries, onSettingsUpdated }: SettingsV
             setTestOutput(res);
         } catch (err) {
             setError(String(err));
+        } finally {
+            setBusyAction(null);
         }
     }
 
     async function handleCheckUpdates() {
-        const res = await appCheckUpdate();
-        setUpdateInfo(res);
+        setBusyAction('check-updates');
+        try {
+            const res = await appCheckUpdate();
+            setUpdateInfo(res);
+        } finally {
+            setBusyAction(null);
+        }
     }
 
-    const userObj = whoami?.user as { name?: string; email?: string } | undefined;
-    const wsObj = (whoami?.workspace ?? usage?.workspace) as { name?: string; slug?: string } | undefined;
-    const planObj = (whoami?.plan ?? usage?.plan) as { name?: string } | undefined;
+    const userObj = whoami?.user as
+        | { id?: number; name?: string; email?: string; role?: string; email_verified?: boolean }
+        | undefined;
+    const wsObj = (whoami?.workspace ?? usage?.workspace) as
+        | { id?: number; name?: string; slug?: string; is_personal?: boolean }
+        | undefined;
+    const planObj = (whoami?.plan ?? usage?.plan) as { name?: string; slug?: string } | undefined;
+    const tokenObj = whoami?.token as
+        | { name?: string; prefix?: string; scopes?: string[]; expires_at?: string | null; last_used_at?: string | null }
+        | undefined;
+    const limitsObj = (usage?.limits ?? whoami?.limits) as
+        | {
+              max_tunnels?: number;
+              max_reserved_subdomains?: number;
+              max_custom_domains?: number;
+              max_tcp_ports?: number;
+              monthly_bandwidth_bytes?: number;
+          }
+        | undefined;
+
     const bwUsed = Number(usage?.monthly_bandwidth_used ?? 0);
-    const bwLimit = Number((usage?.limits as { monthly_bandwidth_bytes?: number } | undefined)?.monthly_bandwidth_bytes ?? 0);
+    const bwLimit = Number(limitsObj?.monthly_bandwidth_bytes ?? 0);
     const bwPct = bwLimit > 0 ? Math.min(100, Math.round((bwUsed / bwLimit) * 100)) : 0;
+    const monthlyRequests = Number(usage?.monthly_request_count ?? 0);
+
+    const testEntryOptions = useMemo(
+        () => [
+            { value: '', label: 'Built-in sample payload' },
+            ...entries.slice(0, 25).map((e) => ({
+                value: e.id,
+                label: `${e.method} ${e.path}`,
+                description: `${e.status ?? e.kind} · ${new Date(e.started_at_ms).toLocaleTimeString()}`,
+            })),
+        ],
+        [entries],
+    );
 
     return (
         <div className="pb-10">
             <PageHeader
                 title="Settings"
-                description="Manage your cloud connection, appearance, bundled CLI, and custom webhook decoders."
+                description="Manage your Console connection, account quotas, appearance, unified daemon, CLI, and custom webhook decoders."
             />
 
             {notice && (
-                <div className="mb-5 flex items-center justify-between rounded-2xl bg-success/10 px-4 py-3 text-xs font-medium text-success">
+                <div className="mb-5 flex items-center justify-between gap-3 rounded-2xl bg-success/10 px-4 py-3 text-xs font-medium text-success">
                     <span>{notice}</span>
-                    <button type="button" onClick={() => setNotice(null)} className="opacity-70 hover:opacity-100">
+                    <button type="button" onClick={() => setNotice(null)} className="shrink-0 opacity-70 hover:opacity-100">
                         Dismiss
                     </button>
                 </div>
             )}
             {error && (
-                <div className="mb-5 flex items-center justify-between rounded-2xl bg-destructive/12 px-4 py-3 text-xs font-medium text-destructive">
-                    <span>{error}</span>
-                    <button type="button" onClick={() => setError(null)} className="opacity-70 hover:opacity-100">
+                <div className="mb-5 flex items-center justify-between gap-3 rounded-2xl bg-destructive/12 px-4 py-3 text-xs font-medium text-destructive">
+                    <span className="break-words">{error}</span>
+                    <button type="button" onClick={() => setError(null)} className="shrink-0 opacity-70 hover:opacity-100">
                         Dismiss
                     </button>
                 </div>
             )}
 
-            {/* Openship Two-Pane Settings Layout */}
+            {/* Two-Pane Settings Layout */}
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-[212px_minmax(0,1fr)]">
                 {/* Left Settings Category Rail */}
                 <aside className="lg:sticky lg:top-6 lg:self-start">
@@ -385,75 +593,242 @@ export function SettingsView({ settings, entries, onSettingsUpdated }: SettingsV
                 <div className="min-w-0 space-y-5">
                     {section === 'account' && (
                         <>
+                            {/* Console URL Card */}
                             <SectionCard
-                                icon={<User className="size-[18px]" />}
-                                title="Account & Workspace"
-                                description="Credentials stay synced with ~/.config/telpora/config.toml across Desktop and CLI."
+                                icon={<Globe className="size-[18px]" />}
+                                title="Console Connection"
+                                description="The Telpora Console server used by Desktop, CLI, and the local daemon."
                                 action={
-                                    settings.has_auth_token ? (
-                                        <Button variant="outline" size="sm" onClick={() => void handleLogout()}>
-                                            <LogOut className="size-3.5" />
-                                            Sign out
-                                        </Button>
-                                    ) : undefined
+                                    <Button
+                                        variant="outline"
+                                        size="sm"
+                                        onClick={() => void openExternalUrl(settings.control_url)}
+                                    >
+                                        <ExternalLink className="size-3.5" />
+                                        Open Console
+                                    </Button>
                                 }
                             >
-                                <div className="space-y-5">
+                                <div className="space-y-2.5">
                                     <div className="flex flex-wrap items-end gap-2.5">
-                                        <label className="min-w-[240px] flex-1 space-y-1.5">
-                                            <span className="text-xs font-medium text-muted-foreground">
-                                                Control Plane URL
-                                            </span>
+                                        <label className="min-w-[220px] flex-1 space-y-1.5">
+                                            <div className="flex items-center gap-2">
+                                                <span className="text-xs font-medium text-muted-foreground">
+                                                    Console URL
+                                                </span>
+                                                {consoleUrlDirty && (
+                                                    <Badge variant="warning" className="px-1.5 py-0 text-[10px]">
+                                                        Unsaved change
+                                                    </Badge>
+                                                )}
+                                            </div>
                                             <Input
-                                                value={controlUrl}
-                                                onChange={(e) => setControlUrl(e.target.value)}
+                                                value={consoleUrl}
+                                                onChange={(e) => setConsoleUrl(e.target.value)}
+                                                placeholder="https://telpora.io"
                                                 className="font-mono text-xs"
                                             />
                                         </label>
                                         <Button
-                                            variant="secondary"
-                                            onClick={() =>
-                                                void settingsSave({ control_url: controlUrl }).then((next) => {
-                                                    if (next?.desktop) onSettingsUpdated(next);
-                                                    setNotice('Saved Control Plane URL.');
-                                                })
-                                            }
+                                            variant={consoleUrlDirty ? 'default' : 'secondary'}
+                                            size="default"
+                                            disabled={!consoleUrlDirty || busyAction === 'switch-console'}
+                                            onClick={() => setConfirmSwitchConsole(true)}
                                         >
-                                            Save URL
+                                            {busyAction === 'switch-console' && (
+                                                <Loader2 className="size-4 animate-spin" />
+                                            )}
+                                            Switch Console
                                         </Button>
                                     </div>
+                                    <p className="text-[11px] text-muted-foreground">
+                                        Changing the Console URL stops active tunnels, signs out the current token, and clears
+                                        previous workspace state so no stale credentials carry over.
+                                    </p>
+                                </div>
+                            </SectionCard>
 
-                                    {settings.has_auth_token ? (
-                                        <div className="space-y-4 rounded-xl bg-background/70 p-4">
-                                            <div className="flex flex-wrap items-center justify-between gap-3">
-                                                <div className="flex items-center gap-3">
-                                                    <span className="flex size-10 items-center justify-center rounded-full bg-foreground/[0.08] text-sm font-semibold text-foreground">
-                                                        {(userObj?.name ?? 'T')[0]?.toUpperCase()}
-                                                    </span>
-                                                    <div>
-                                                        <div className="flex items-center gap-2">
-                                                            <p className="text-sm font-semibold text-foreground">
-                                                                {userObj?.name ?? 'Connected Account'}
-                                                            </p>
-                                                            <Badge variant="success">Authenticated</Badge>
-                                                        </div>
-                                                        <p className="mt-0.5 text-xs text-muted-foreground">
-                                                            {userObj?.email ?? settings.control_url} ·{' '}
-                                                            {wsObj?.name ?? 'Personal'} ({planObj?.name ?? 'Active'})
+                            {/* Account Identity, Workspace & Token Details */}
+                            <SectionCard
+                                icon={<User className="size-[18px]" />}
+                                title="Account & Workspace"
+                                description="Identity, workspace membership, and API token shared between Desktop and CLI."
+                                action={
+                                    <div className="flex items-center gap-2">
+                                        <Button
+                                            variant="outline"
+                                            size="sm"
+                                            disabled={refreshingAccount}
+                                            onClick={() => void loadExtras()}
+                                        >
+                                            <RefreshCw className={`size-3.5 ${refreshingAccount ? 'animate-spin' : ''}`} />
+                                            Refresh
+                                        </Button>
+                                        {settings.has_auth_token && (
+                                            <Button
+                                                variant="destructive"
+                                                size="sm"
+                                                onClick={() => setConfirmSignOut(true)}
+                                            >
+                                                <LogOut className="size-3.5" />
+                                                Sign out
+                                            </Button>
+                                        )}
+                                    </div>
+                                }
+                            >
+                                {settings.has_auth_token ? (
+                                    <div className="space-y-4">
+                                        {/* Identity Hero */}
+                                        <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border/60 bg-background/70 p-4">
+                                            <div className="flex min-w-0 items-center gap-3.5">
+                                                <span className="relative flex size-12 shrink-0 items-center justify-center rounded-2xl bg-foreground/[0.08] text-base font-semibold text-foreground">
+                                                    {(userObj?.name ?? 'T')
+                                                        .split(' ')
+                                                        .map((w) => w[0])
+                                                        .join('')
+                                                        .slice(0, 2)
+                                                        .toUpperCase()}
+                                                    <span className="absolute -right-0.5 -bottom-0.5 size-3 rounded-full border-2 border-card bg-success-solid" />
+                                                </span>
+                                                <div className="min-w-0">
+                                                    <div className="flex flex-wrap items-center gap-1.5">
+                                                        <p className="truncate text-sm font-semibold text-foreground">
+                                                            {userObj?.name ?? 'Connected Account'}
                                                         </p>
+                                                        {planObj?.name && (
+                                                            <Badge variant="success" className="text-[10px]">
+                                                                {planObj.name}
+                                                            </Badge>
+                                                        )}
+                                                        {userObj?.role && (
+                                                            <Badge variant="outline" className="font-mono text-[10px] uppercase">
+                                                                {userObj.role}
+                                                            </Badge>
+                                                        )}
+                                                        {userObj?.email_verified && (
+                                                            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-success">
+                                                                <CheckCircle2 className="size-3" /> Verified
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                    <p className="selectable mt-0.5 truncate text-xs text-muted-foreground">
+                                                        {userObj?.email ?? settings.control_url}
+                                                    </p>
+                                                    <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                                                        <span>
+                                                            Workspace:{' '}
+                                                            <strong className="font-medium text-foreground">
+                                                                {wsObj?.name ?? 'Personal'}
+                                                            </strong>
+                                                        </span>
+                                                        {wsObj?.slug && (
+                                                            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px]">
+                                                                @{wsObj.slug}
+                                                            </code>
+                                                        )}
+                                                        {wsObj?.is_personal !== undefined && (
+                                                            <span className="rounded bg-muted px-1.5 py-0.5 text-[10px]">
+                                                                {wsObj.is_personal ? 'Personal' : 'Team'}
+                                                            </span>
+                                                        )}
                                                     </div>
                                                 </div>
-                                                {settings.auth_token_masked && (
-                                                    <span className="rounded-lg bg-muted px-2.5 py-1 font-mono text-[11px] text-muted-foreground">
-                                                        {settings.auth_token_masked}
+                                            </div>
+                                        </div>
+
+                                        {/* Active API Token Metadata */}
+                                        <div className="rounded-xl border border-border/60 bg-background/70 p-4 space-y-3">
+                                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                                <div className="flex items-center gap-2">
+                                                    <ShieldCheck className="size-4 text-success" />
+                                                    <span className="text-xs font-semibold text-foreground">
+                                                        {tokenObj?.name ? `API Token: ${tokenObj.name}` : 'Active API Session'}
+                                                    </span>
+                                                </div>
+                                                <div className="flex items-center gap-2">
+                                                    {(tokenObj?.prefix || settings.auth_token_masked) && (
+                                                        <code className="selectable rounded-lg bg-muted px-2 py-0.5 font-mono text-[11px] text-foreground">
+                                                            {tokenObj?.prefix ? `${tokenObj.prefix}…` : settings.auth_token_masked}
+                                                        </code>
+                                                    )}
+                                                </div>
+                                            </div>
+                                            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
+                                                <span>
+                                                    Console:{' '}
+                                                    <span className="selectable font-mono text-foreground">
+                                                        {settings.control_url}
+                                                    </span>
+                                                </span>
+                                                <span>
+                                                    Expires:{' '}
+                                                    <span className="font-mono text-foreground">
+                                                        {tokenObj?.expires_at
+                                                            ? new Date(tokenObj.expires_at).toLocaleDateString()
+                                                            : 'Never'}
+                                                    </span>
+                                                </span>
+                                                {tokenObj?.last_used_at && (
+                                                    <span>
+                                                        Last used:{' '}
+                                                        <span className="font-mono text-foreground">
+                                                            {new Date(tokenObj.last_used_at).toLocaleString()}
+                                                        </span>
                                                     </span>
                                                 )}
                                             </div>
+                                            {Array.isArray(tokenObj?.scopes) && tokenObj.scopes.length > 0 && (
+                                                <div className="flex flex-wrap items-center gap-1.5">
+                                                    <span className="text-[10px] font-medium tracking-wider text-muted-foreground uppercase">
+                                                        Scopes:
+                                                    </span>
+                                                    {tokenObj.scopes.map((sc) => (
+                                                        <Badge key={sc} variant="secondary" className="font-mono text-[10px]">
+                                                            {sc}
+                                                        </Badge>
+                                                    ))}
+                                                </div>
+                                            )}
+                                        </div>
 
-                                            {usage && (
-                                                <div className="border-t border-border/50 pt-3.5">
-                                                    <div className="flex items-center justify-between text-xs">
-                                                        <span className="text-muted-foreground">Monthly Bandwidth</span>
+                                        {/* Plan Quotas & Usage Breakdown */}
+                                        {(usage || limitsObj) && (
+                                            <div className="space-y-3">
+                                                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                                                    <QuotaTile
+                                                        label="Active Tunnels"
+                                                        used={Number(usage?.active_tunnel_count ?? 0)}
+                                                        limit={limitsObj?.max_tunnels}
+                                                    />
+                                                    <QuotaTile
+                                                        label="Subdomains"
+                                                        used={Number(usage?.reserved_subdomain_count ?? 0)}
+                                                        limit={limitsObj?.max_reserved_subdomains}
+                                                    />
+                                                    <QuotaTile
+                                                        label="Custom Domains"
+                                                        used={Number(usage?.custom_domain_count ?? 0)}
+                                                        limit={limitsObj?.max_custom_domains}
+                                                    />
+                                                    <QuotaTile
+                                                        label="TCP Ports"
+                                                        used={Number(usage?.static_tcp_port_count ?? 0)}
+                                                        limit={limitsObj?.max_tcp_ports}
+                                                    />
+                                                </div>
+
+                                                <div className="rounded-xl border border-border/60 bg-background/60 p-3.5">
+                                                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                                        <span className="flex items-center gap-1.5 text-muted-foreground">
+                                                            <Activity className="size-3.5" />
+                                                            Monthly Bandwidth
+                                                            {monthlyRequests > 0 && (
+                                                                <span className="font-mono text-[11px] text-muted-foreground/80">
+                                                                    ({monthlyRequests.toLocaleString()} requests)
+                                                                </span>
+                                                            )}
+                                                        </span>
                                                         <span className="font-mono font-medium tabular-nums text-foreground">
                                                             {formatBytes(bwUsed, true)}
                                                             {bwLimit > 0 ? ` / ${formatBytes(bwLimit, true)}` : ' · Unlimited'}
@@ -462,60 +837,165 @@ export function SettingsView({ settings, entries, onSettingsUpdated }: SettingsV
                                                     {bwLimit > 0 && (
                                                         <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-muted">
                                                             <div
-                                                                className="h-full rounded-full bg-success-solid transition-all"
+                                                                className={`h-full rounded-full transition-all ${
+                                                                    bwPct >= 90
+                                                                        ? 'bg-destructive'
+                                                                        : bwPct >= 75
+                                                                          ? 'bg-amber-500'
+                                                                          : 'bg-success-solid'
+                                                                }`}
                                                                 style={{ width: `${bwPct}%` }}
                                                             />
                                                         </div>
                                                     )}
                                                 </div>
-                                            )}
-                                        </div>
-                                    ) : (
-                                        <div className="space-y-4 rounded-xl bg-background/70 p-4">
-                                            <div className="flex flex-wrap items-center justify-between gap-3">
-                                                <div>
-                                                    <p className="text-sm font-medium text-foreground">
-                                                        One-Click Browser Sign-In
-                                                    </p>
-                                                    <p className="mt-0.5 text-xs text-muted-foreground">
-                                                        Authorize via OAuth Device Flow to mint a scoped token for Desktop and CLI.
-                                                    </p>
-                                                </div>
-                                                <Button onClick={() => void handleStartDeviceLogin()}>
+                                            </div>
+                                        )}
+                                    </div>
+                                ) : (
+                                    <div className="space-y-4 rounded-xl border border-border/60 bg-background/70 p-4">
+                                        <div className="flex flex-wrap items-center justify-between gap-3">
+                                            <div>
+                                                <p className="text-sm font-medium text-foreground">
+                                                    One-Click Browser Sign-In
+                                                </p>
+                                                <p className="mt-0.5 text-xs text-muted-foreground">
+                                                    Authorize against{' '}
+                                                    <code className="font-mono text-foreground">{settings.control_url}</code>{' '}
+                                                    via OAuth Device Flow.
+                                                </p>
+                                            </div>
+                                            <Button
+                                                disabled={busyAction === 'device-login'}
+                                                onClick={() => void handleStartDeviceLogin()}
+                                            >
+                                                {busyAction === 'device-login' ? (
+                                                    <Loader2 className="size-4 animate-spin" />
+                                                ) : (
                                                     <ExternalLink className="size-4" />
-                                                    Sign in via Browser
-                                                </Button>
-                                            </div>
+                                                )}
+                                                Sign in via Browser
+                                            </Button>
+                                        </div>
 
-                                            {deviceSession && (
-                                                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-success/10 px-4 py-3 text-xs text-success">
-                                                    <span>
-                                                        Verification Code:{' '}
-                                                        <strong className="selectable font-mono text-sm">
-                                                            {deviceSession.user_code}
-                                                        </strong>
-                                                    </span>
-                                                    <span>{deviceStatus}</span>
+                                        {deviceSession && (
+                                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-success/10 px-4 py-3 text-xs text-success">
+                                                <span>
+                                                    Verification Code:{' '}
+                                                    <strong className="selectable font-mono text-sm">
+                                                        {deviceSession.user_code}
+                                                    </strong>
+                                                </span>
+                                                <span>{deviceStatus}</span>
+                                            </div>
+                                        )}
+
+                                        <div className="flex flex-wrap items-center gap-2 border-t border-border/50 pt-4">
+                                            <Input
+                                                type="password"
+                                                placeholder="Or paste an API token (tlp_live_…)"
+                                                value={manualToken}
+                                                onChange={(e) => setManualToken(e.target.value)}
+                                                className="min-w-[220px] flex-1 font-mono text-xs"
+                                            />
+                                            <Button
+                                                variant="secondary"
+                                                size="default"
+                                                disabled={busyAction === 'manual-signin' || !manualToken.trim()}
+                                                onClick={() => void handleManualSignIn()}
+                                            >
+                                                {busyAction === 'manual-signin' ? (
+                                                    <Loader2 className="size-4 animate-spin" />
+                                                ) : (
+                                                    <KeyRound className="size-4" />
+                                                )}
+                                                Connect Token
+                                            </Button>
+                                        </div>
+                                    </div>
+                                )}
+                            </SectionCard>
+
+                            {/* Unified Local Daemon Diagnostics */}
+                            {daemon && (
+                                <SectionCard
+                                    icon={<Cpu className="size-[18px]" />}
+                                    title="Unified Local Daemon (telporad)"
+                                    description="Single shared runtime synchronizing tunnels, inspector traffic, and rules across Desktop and CLI."
+                                    action={
+                                        <Badge variant={daemon.connected ? 'success' : 'destructive'}>
+                                            {daemon.connected ? `Connected · ${daemon.mode}` : 'Offline'}
+                                        </Badge>
+                                    }
+                                >
+                                    <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
+                                        <div className="rounded-xl border border-border/60 bg-background/60 p-3 space-y-1.5">
+                                            <div className="flex justify-between">
+                                                <span className="text-muted-foreground">Process PID</span>
+                                                <span className="font-mono font-medium">{daemon.pid ?? '—'}</span>
+                                            </div>
+                                            <div className="flex justify-between">
+                                                <span className="text-muted-foreground">Uptime</span>
+                                                <span className="font-mono font-medium tabular-nums">
+                                                    {formatUptime(daemon.uptime_secs)}
+                                                </span>
+                                            </div>
+                                            <div className="flex justify-between">
+                                                <span className="text-muted-foreground">Version</span>
+                                                <span className="font-mono font-medium">
+                                                    v{daemon.version ?? settings.app_version}
+                                                </span>
+                                            </div>
+                                            {daemon.inspector_url && (
+                                                <div className="flex items-center justify-between pt-1">
+                                                    <span className="text-muted-foreground">Web Inspector</span>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => void openExternalUrl(daemon.inspector_url!)}
+                                                        className="inline-flex items-center gap-1 font-mono text-success hover:underline"
+                                                    >
+                                                        {daemon.inspector_url}
+                                                        <ExternalLink className="size-3" />
+                                                    </button>
                                                 </div>
                                             )}
-
-                                            <div className="flex flex-wrap items-center gap-2 border-t border-border/50 pt-4">
-                                                <Input
-                                                    type="password"
-                                                    placeholder="Or paste an API token (tlp_live_…)"
-                                                    value={manualToken}
-                                                    onChange={(e) => setManualToken(e.target.value)}
-                                                    className="min-w-[220px] flex-1 font-mono text-xs"
-                                                />
-                                                <Button variant="secondary" onClick={() => void handleManualSignIn()}>
-                                                    <KeyRound className="size-3.5" />
-                                                    Connect Token
-                                                </Button>
-                                            </div>
                                         </div>
-                                    )}
-                                </div>
-                            </SectionCard>
+
+                                        <div className="rounded-xl border border-border/60 bg-background/60 p-3 space-y-2">
+                                            {[
+                                                { key: 'sock', label: 'IPC Socket', val: daemon.socket_path },
+                                                { key: 'cfg', label: 'Config File', val: daemon.config_path },
+                                                { key: 'log', label: 'Daemon Log', val: daemon.log_path },
+                                            ].map((item) => (
+                                                <div key={item.key} className="flex items-center justify-between gap-2">
+                                                    <div className="min-w-0">
+                                                        <span className="block text-[10px] text-muted-foreground">
+                                                            {item.label}
+                                                        </span>
+                                                        <span className="selectable block truncate font-mono text-[11px] text-foreground">
+                                                            {item.val || '—'}
+                                                        </span>
+                                                    </div>
+                                                    {item.val && (
+                                                        <Button
+                                                            variant="ghost"
+                                                            size="icon-xs"
+                                                            onClick={() => void handleCopyText(item.key, item.val)}
+                                                            title={`Copy ${item.label}`}
+                                                        >
+                                                            {copiedKey === item.key ? (
+                                                                <Check className="size-3 text-success" />
+                                                            ) : (
+                                                                <Copy className="size-3" />
+                                                            )}
+                                                        </Button>
+                                                    )}
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+                                </SectionCard>
+                            )}
                         </>
                     )}
 
@@ -569,7 +1049,7 @@ export function SettingsView({ settings, entries, onSettingsUpdated }: SettingsV
                             <SectionCard
                                 icon={<Bell className="size-[18px]" />}
                                 title="Behavior & Notifications"
-                                description="Control startup behavior, menu bar lifecycle, and native OS alerts."
+                                description="Control startup behavior, menu bar lifecycle, and actionable alerts."
                             >
                                 <div className="divide-y divide-border/50">
                                     <ToggleRow
@@ -586,7 +1066,7 @@ export function SettingsView({ settings, entries, onSettingsUpdated }: SettingsV
                                     />
                                     <ToggleRow
                                         title="HTTP 5xx error alerts"
-                                        description="Show a native notification whenever a tunneled local app returns a 5xx response."
+                                        description="Show an actionable notification with Inspect & Replay whenever a tunneled local app returns 5xx."
                                         checked={settings.desktop.notify_on_5xx}
                                         onCheckedChange={(v) => void updateDesktopPref('notify_on_5xx', v)}
                                     />
@@ -601,6 +1081,12 @@ export function SettingsView({ settings, entries, onSettingsUpdated }: SettingsV
                                         description="Notify when queued offline webhooks finish replaying into your local service."
                                         checked={settings.desktop.notify_on_inbox_replay}
                                         onCheckedChange={(v) => void updateDesktopPref('notify_on_inbox_replay', v)}
+                                    />
+                                    <ToggleRow
+                                        title="Background OS notifications"
+                                        description="Send native OS banners when Telpora is minimized or unfocused (in-app actionable notifications always appear when open)."
+                                        checked={settings.desktop.os_notifications ?? true}
+                                        onCheckedChange={(v) => void updateDesktopPref('os_notifications', v)}
                                     />
                                 </div>
                             </SectionCard>
@@ -637,7 +1123,7 @@ export function SettingsView({ settings, entries, onSettingsUpdated }: SettingsV
                             >
                                 <div className="space-y-4">
                                     <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-background/70 p-4">
-                                        <p className="font-mono text-xs text-muted-foreground">
+                                        <p className="min-w-0 flex-1 break-all font-mono text-xs text-muted-foreground">
                                             {cli.state === 'installed' && `Linked at ${cli.link_path} → ${cli.target_path}`}
                                             {cli.state === 'outdated' && `Outdated link at ${cli.link_path}`}
                                             {cli.state === 'standalone_detected' &&
@@ -646,32 +1132,22 @@ export function SettingsView({ settings, entries, onSettingsUpdated }: SettingsV
                                             {cli.state === 'bundled_missing' &&
                                                 'Run ./scripts/build-sidecar.sh to stage the bundled binary.'}
                                         </p>
-                                        <div className="flex items-center gap-2">
+                                        <div className="flex shrink-0 items-center gap-2">
                                             <Button
                                                 size="sm"
-                                                onClick={() =>
-                                                    void cliInstall()
-                                                        .then((s) => {
-                                                            setCli(s);
-                                                            setNotice('Installed telpora CLI symlink onto PATH.');
-                                                        })
-                                                        .catch((e) => setError(String(e)))
-                                                }
+                                                disabled={busyAction === 'cli-install'}
+                                                onClick={() => void handleInstallCli()}
                                             >
+                                                {busyAction === 'cli-install' && (
+                                                    <Loader2 className="size-3.5 animate-spin" />
+                                                )}
                                                 Install / Reinstall
                                             </Button>
                                             {cli.state === 'installed' && (
                                                 <Button
                                                     variant="outline"
                                                     size="sm"
-                                                    onClick={() =>
-                                                        void cliUninstall()
-                                                            .then((s) => {
-                                                                setCli(s);
-                                                                setNotice('Removed Desktop-managed CLI symlink.');
-                                                            })
-                                                            .catch((e) => setError(String(e)))
-                                                    }
+                                                    onClick={() => setConfirmUnlinkCli(true)}
                                                 >
                                                     Unlink
                                                 </Button>
@@ -697,6 +1173,12 @@ export function SettingsView({ settings, entries, onSettingsUpdated }: SettingsV
                             >
                                 <div className="divide-y divide-border/50 text-xs">
                                     <div className="flex items-center justify-between py-3 first:pt-0">
+                                        <span className="text-muted-foreground">Console URL</span>
+                                        <span className="selectable font-mono font-medium text-foreground">
+                                            {settings.control_url}
+                                        </span>
+                                    </div>
+                                    <div className="flex items-center justify-between py-3">
                                         <span className="text-muted-foreground">Default Region</span>
                                         <span className="font-mono font-medium text-foreground">
                                             {settings.default_region}
@@ -731,6 +1213,7 @@ export function SettingsView({ settings, entries, onSettingsUpdated }: SettingsV
                                     onClick={() => {
                                         setSelectedDecoderStem('custom-provider');
                                         setDecoderToml(SAMPLE_CUSTOM_DECODER);
+                                        setTestOutput(undefined);
                                     }}
                                 >
                                     <Plus className="size-3.5" />
@@ -739,15 +1222,15 @@ export function SettingsView({ settings, entries, onSettingsUpdated }: SettingsV
                             }
                         >
                             <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
-                                <div className="xl:col-span-4">
-                                    <div className="max-h-80 divide-y divide-border/50 overflow-y-auto rounded-xl bg-background/70">
+                                <div className="min-w-0 xl:col-span-4">
+                                    <div className="max-h-96 divide-y divide-border/50 overflow-y-auto rounded-xl border border-border/60 bg-background/70">
                                         {decoders.map((d) => {
                                             const active = selectedDecoderStem === d.id;
                                             return (
                                                 <div
                                                     key={`${d.source}-${d.id}`}
                                                     className={`flex items-center justify-between gap-2 px-3 py-2.5 transition-colors ${
-                                                        active ? 'bg-foreground/[0.06]' : 'hover:bg-foreground/[0.03]'
+                                                        active ? 'bg-foreground/[0.08]' : 'hover:bg-foreground/[0.03]'
                                                     }`}
                                                 >
                                                     <button
@@ -755,6 +1238,7 @@ export function SettingsView({ settings, entries, onSettingsUpdated }: SettingsV
                                                         onClick={() => {
                                                             setSelectedDecoderStem(d.id);
                                                             setDecoderToml(d.raw_toml);
+                                                            setTestOutput(undefined);
                                                         }}
                                                         className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
                                                     >
@@ -765,7 +1249,7 @@ export function SettingsView({ settings, entries, onSettingsUpdated }: SettingsV
                                                         <span className="truncate text-xs font-medium text-foreground">
                                                             {d.title}
                                                         </span>
-                                                        <Badge variant="secondary" className="text-[10px]">
+                                                        <Badge variant="secondary" className="shrink-0 text-[10px]">
                                                             {d.is_builtin ? 'built-in' : 'custom'}
                                                         </Badge>
                                                     </button>
@@ -773,13 +1257,10 @@ export function SettingsView({ settings, entries, onSettingsUpdated }: SettingsV
                                                         <Button
                                                             variant="ghost"
                                                             size="icon-xs"
-                                                            onClick={() =>
-                                                                void decodersDelete(d.id).then(() =>
-                                                                    decodersList().then(setDecoders),
-                                                                )
-                                                            }
+                                                            aria-label={`Delete ${d.title}`}
+                                                            onClick={() => setConfirmDeleteDecoder(d)}
                                                         >
-                                                            <Trash2 className="size-3.5 text-muted-foreground" />
+                                                            <Trash2 className="size-3.5 text-muted-foreground hover:text-destructive" />
                                                         </Button>
                                                     )}
                                                 </div>
@@ -788,53 +1269,73 @@ export function SettingsView({ settings, entries, onSettingsUpdated }: SettingsV
                                     </div>
                                 </div>
 
-                                <div className="space-y-3 xl:col-span-8">
+                                <div className="min-w-0 space-y-3 xl:col-span-8">
                                     <div className="flex flex-wrap items-center gap-2">
                                         <Input
                                             value={selectedDecoderStem}
                                             onChange={(e) => setSelectedDecoderStem(e.target.value)}
                                             placeholder="decoder-filename"
-                                            className="w-44 font-mono text-xs"
+                                            className="h-8 w-40 font-mono text-xs"
                                         />
-                                        <Select
+                                        <AppSelect
+                                            size="sm"
                                             value={testEntryId}
-                                            onChange={(e) => setTestEntryId(e.target.value)}
+                                            onValueChange={setTestEntryId}
+                                            options={testEntryOptions}
                                             className="min-w-[180px] flex-1 font-mono"
+                                            aria-label="Test request payload"
+                                        />
+                                        <Button
+                                            variant="secondary"
+                                            size="sm"
+                                            disabled={busyAction === 'test-decoder'}
+                                            onClick={() => void handleTestDecoder()}
                                         >
-                                            <option value="">Built-in sample payload</option>
-                                            {entries.slice(0, 20).map((e) => (
-                                                <option key={e.id} value={e.id}>
-                                                    {e.method} {e.path}
-                                                </option>
-                                            ))}
-                                        </Select>
-                                        <Button variant="secondary" size="sm" onClick={() => void handleTestDecoder()}>
-                                            <Play className="size-3.5" />
+                                            {busyAction === 'test-decoder' ? (
+                                                <Loader2 className="size-3.5 animate-spin" />
+                                            ) : (
+                                                <Play className="size-3.5" />
+                                            )}
                                             Test
                                         </Button>
-                                        <Button size="sm" onClick={() => void handleSaveDecoder()}>
-                                            <Check className="size-3.5" />
+                                        <Button
+                                            size="sm"
+                                            disabled={busyAction === 'save-decoder'}
+                                            onClick={() => void handleSaveDecoder()}
+                                        >
+                                            {busyAction === 'save-decoder' ? (
+                                                <Loader2 className="size-3.5 animate-spin" />
+                                            ) : (
+                                                <Check className="size-3.5" />
+                                            )}
                                             Save
                                         </Button>
                                     </div>
 
-                                    <Textarea
-                                        rows={11}
+                                    <CodeEditor
+                                        label={`${selectedDecoderStem || 'decoder'}.toml`}
                                         value={decoderToml}
-                                        onChange={(e) => setDecoderToml(e.target.value)}
-                                        className="font-mono text-xs"
+                                        onChange={setDecoderToml}
+                                        language="toml"
+                                        minHeight="240px"
+                                        maxHeight="380px"
                                     />
 
                                     {testOutput !== undefined && (
-                                        <div className="rounded-xl bg-background/80 p-3.5 font-mono text-xs">
+                                        <div>
                                             {testOutput ? (
-                                                <pre className="overflow-x-auto whitespace-pre-wrap text-foreground">
-                                                    {JSON.stringify(testOutput, null, 2)}
-                                                </pre>
+                                                <CodeEditor
+                                                    label="Decoded Webhook Output"
+                                                    value={JSON.stringify(testOutput, null, 2)}
+                                                    language="json"
+                                                    readOnly
+                                                    minHeight="100px"
+                                                    maxHeight="220px"
+                                                />
                                             ) : (
-                                                <span className="text-muted-foreground">
-                                                    Decoder is valid, but did not match the tested request.
-                                                </span>
+                                                <div className="rounded-xl border border-border/60 bg-background/80 p-3.5 text-xs text-muted-foreground">
+                                                    Decoder TOML is valid, but did not match the tested request.
+                                                </div>
                                             )}
                                         </div>
                                     )}
@@ -849,8 +1350,15 @@ export function SettingsView({ settings, entries, onSettingsUpdated }: SettingsV
                             title="Software Updates"
                             description={`Telpora Desktop v${settings.app_version}`}
                             action={
-                                <Button variant="secondary" size="sm" onClick={() => void handleCheckUpdates()}>
-                                    <RefreshCw className="size-3.5" />
+                                <Button
+                                    variant="secondary"
+                                    size="sm"
+                                    disabled={busyAction === 'check-updates'}
+                                    onClick={() => void handleCheckUpdates()}
+                                >
+                                    <RefreshCw
+                                        className={`size-3.5 ${busyAction === 'check-updates' ? 'animate-spin' : ''}`}
+                                    />
                                     Check for Updates
                                 </Button>
                             }
@@ -885,6 +1393,53 @@ export function SettingsView({ settings, entries, onSettingsUpdated }: SettingsV
                     )}
                 </div>
             </div>
+
+            {/* Danger Confirmations */}
+            <ConfirmDialog
+                open={confirmSwitchConsole}
+                onOpenChange={setConfirmSwitchConsole}
+                title="Switch Console URL and reset state?"
+                description="Switching the Console URL will immediately stop all active tunnels, sign you out of the current account, and erase cached workspace and cloud state so the new Console starts clean."
+                detail={
+                    <div className="space-y-1 font-mono text-[11px]">
+                        <div className="truncate text-muted-foreground">From: {settings.control_url}</div>
+                        <div className="truncate font-semibold text-foreground">To: {normalizedDraftUrl}</div>
+                    </div>
+                }
+                confirmLabel="Switch & Clear State"
+                busy={busyAction === 'switch-console'}
+                onConfirm={handleConfirmSwitchConsole}
+            />
+
+            <ConfirmDialog
+                open={confirmSignOut}
+                onOpenChange={setConfirmSignOut}
+                title="Sign out of Telpora?"
+                description="This removes your saved API token from Desktop and CLI and disconnects all active tunnels."
+                confirmLabel="Sign out"
+                busy={busyAction === 'signout'}
+                onConfirm={handleConfirmSignOut}
+            />
+
+            <ConfirmDialog
+                open={confirmUnlinkCli}
+                onOpenChange={setConfirmUnlinkCli}
+                title="Unlink bundled telpora CLI?"
+                description="This removes the Desktop-managed symlink from your PATH. You can reinstall it anytime."
+                confirmLabel="Unlink CLI"
+                busy={busyAction === 'cli-unlink'}
+                onConfirm={handleConfirmUnlinkCli}
+            />
+
+            <ConfirmDialog
+                open={Boolean(confirmDeleteDecoder)}
+                onOpenChange={(open) => !open && setConfirmDeleteDecoder(null)}
+                title={`Delete custom decoder "${confirmDeleteDecoder?.title ?? ''}"?`}
+                description="This deletes the custom TOML decoder file and reloads the Inspector registry."
+                confirmLabel="Delete Decoder"
+                busy={busyAction === 'del-decoder'}
+                onConfirm={handleConfirmDeleteDecoder}
+            />
         </div>
     );
 }

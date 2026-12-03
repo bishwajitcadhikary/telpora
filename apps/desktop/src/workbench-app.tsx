@@ -31,11 +31,18 @@ import {
     Shield,
     Sun,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { CommandPalette } from '@/components/command-palette';
+import { ConfirmDialog } from '@/components/confirm-dialog';
+import {
+    type NotificationAction,
+    NotificationBell,
+    type NotificationItem,
+    NotificationToastStack,
+} from '@/components/notification-center';
 import { QrModal } from '@/components/qr-modal';
-import { QuickShareDialog } from '@/components/quick-share-dialog';
+import { QuickShareDialog, type QuickSharePreset } from '@/components/quick-share-dialog';
 import {
     authLogout,
     authWhoami,
@@ -60,10 +67,12 @@ import {
 } from '@/lib/tauri';
 import { applyTheme, type ThemeMode, watchSystemTheme } from '@/lib/theme';
 import type {
+    AppNotificationPayload,
     DesktopSettingsResponse,
     DiscoveredService,
     ManagedTunnelSnapshot,
     PausedRequest,
+    StartStaticFolderRequest,
     TrafficEntry,
     WorkbenchViewId,
 } from '@/lib/types';
@@ -75,7 +84,7 @@ import { RegionsView } from '@/views/regions-view';
 import { ResourcesView } from '@/views/resources-view';
 import { SettingsView } from '@/views/settings-view';
 import { StacksView } from '@/views/stacks-view';
-import { TunnelsView } from '@/views/tunnels-view';
+import { type PendingTunnelStart, TunnelsView } from '@/views/tunnels-view';
 
 const DEFAULT_SETTINGS: DesktopSettingsResponse = {
     control_url: 'https://telpora.io',
@@ -92,8 +101,10 @@ const DEFAULT_SETTINGS: DesktopSettingsResponse = {
         notify_on_5xx: true,
         notify_on_disconnect: true,
         notify_on_inbox_replay: true,
+        os_notifications: true,
         theme: 'system',
         recent_stack_paths: [],
+        recent_static_folders: [],
     },
     app_version: '0.1.0',
 };
@@ -131,13 +142,71 @@ export function WorkbenchApp() {
         setHistoryIdx((idx) => Math.min(history.length - 1, idx + 1));
     }, [history.length]);
 
+    const [consoleEpoch, setConsoleEpoch] = useState(0);
     const [settings, setSettings] = useState<DesktopSettingsResponse>(DEFAULT_SETTINGS);
     const [profile, setProfile] = useState<AccountProfile | null>(null);
     const [localTunnels, setLocalTunnels] = useState<ManagedTunnelSnapshot[]>([]);
     const [cloudTunnels, setCloudTunnels] = useState<ManagedTunnelSnapshot[]>([]);
+    const [pendingStarts, setPendingStarts] = useState<PendingTunnelStart[]>([]);
     const [services, setServices] = useState<DiscoveredService[]>([]);
     const [entries, setEntries] = useState<TrafficEntry[]>([]);
     const [paused, setPaused] = useState<PausedRequest[]>([]);
+    const [focusEntryId, setFocusEntryId] = useState<string | null>(null);
+
+    // Rich In-App Actionable Notification Center
+    const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+    const toastTimersRef = useRef<Map<string, number>>(new Map());
+
+    // Modals & danger confirmations
+    const [paletteOpen, setPaletteOpen] = useState(false);
+    const [quickShareOpen, setQuickShareOpen] = useState(false);
+    const [quickSharePreset, setQuickSharePreset] = useState<QuickSharePreset>({});
+    const [qrUrl, setQrUrl] = useState<string | null>(null);
+    const [draggingFolder, setDraggingFolder] = useState(false);
+    const [isDark, setIsDark] = useState(true);
+    const [confirmSignOutOpen, setConfirmSignOutOpen] = useState(false);
+    const [signingOut, setSigningOut] = useState(false);
+    const [confirmStopAllOpen, setConfirmStopAllOpen] = useState(false);
+    const [stoppingAll, setStoppingAll] = useState(false);
+
+    const dismissToast = useCallback((id: string) => {
+        const timer = toastTimersRef.current.get(id);
+        if (timer) {
+            window.clearTimeout(timer);
+            toastTimersRef.current.delete(id);
+        }
+        setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, visibleToast: false } : n)));
+    }, []);
+
+    const pushNotification = useCallback(
+        (input: {
+            severity?: NotificationItem['severity'];
+            title: string;
+            body?: string;
+            actions?: NotificationAction[];
+            durationMs?: number;
+        }) => {
+            const id = `ntf-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+            const item: NotificationItem = {
+                id,
+                severity: input.severity ?? 'info',
+                title: input.title,
+                body: input.body,
+                createdAt: Date.now(),
+                read: false,
+                visibleToast: true,
+                actions: input.actions,
+            };
+            setNotifications((prev) => [item, ...prev].slice(0, 40));
+
+            const timeoutMs =
+                input.durationMs ?? (item.severity === 'error' || item.severity === 'warning' ? 9000 : 5500);
+            const timer = window.setTimeout(() => dismissToast(id), timeoutMs);
+            toastTimersRef.current.set(id, timer);
+            return id;
+        },
+        [dismissToast],
+    );
 
     const tunnels = useMemo(() => {
         const localUrls = new Set(localTunnels.flatMap((t) => t.public_urls));
@@ -180,23 +249,6 @@ export function WorkbenchApp() {
         } catch {
             // Keep last known cloud tunnels on transient network errors
         }
-    }, []);
-
-    const [paletteOpen, setPaletteOpen] = useState(false);
-    const [quickShareOpen, setQuickShareOpen] = useState(false);
-    const [quickSharePreset, setQuickSharePreset] = useState<{
-        mode?: 'http' | 'tcp' | 'static';
-        target?: string;
-        subdomain?: string;
-    }>({});
-    const [qrUrl, setQrUrl] = useState<string | null>(null);
-    const [draggingFolder, setDraggingFolder] = useState(false);
-    const [toast, setToast] = useState<string | null>(null);
-    const [isDark, setIsDark] = useState(true);
-
-    const flash = useCallback((msg: string) => {
-        setToast(msg);
-        window.setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 2600);
     }, []);
 
     const refreshInspector = useCallback(async () => {
@@ -263,7 +315,7 @@ export function WorkbenchApp() {
             void refreshCloudTunnels(true);
         }, 5000);
         return () => window.clearInterval(timer);
-    }, [settings.has_auth_token, refreshProfile, refreshCloudTunnels]);
+    }, [settings.has_auth_token, settings.control_url, refreshProfile, refreshCloudTunnels]);
 
     useEffect(() => {
         const themeMode: ThemeMode = settings?.desktop?.theme ?? 'system';
@@ -290,7 +342,32 @@ export function WorkbenchApp() {
         }
     }, [settings.desktop]);
 
+    const handleConsoleSwitched = useCallback(
+        (fresh: DesktopSettingsResponse) => {
+            setSettings(fresh);
+            setProfile(null);
+            setLocalTunnels([]);
+            setCloudTunnels([]);
+            setPendingStarts([]);
+            setConsoleEpoch((e) => e + 1);
+            pushNotification({
+                severity: 'info',
+                title: 'Console URL switched',
+                body: `Connected target changed to ${fresh.control_url}. Previous session and tunnels were cleared.`,
+                actions: [
+                    {
+                        label: 'Sign in',
+                        variant: 'default',
+                        run: () => navigateTo('settings'),
+                    },
+                ],
+            });
+        },
+        [navigateTo, pushNotification],
+    );
+
     const handleAccountSignOut = useCallback(async () => {
+        setSigningOut(true);
         try {
             await authLogout();
             const next = await settingsSave({});
@@ -300,11 +377,168 @@ export function WorkbenchApp() {
                 setSettings((prev) => ({ ...prev, has_auth_token: false, auth_token_masked: '' }));
             }
             setProfile(null);
-            flash('Signed out.');
+            setCloudTunnels([]);
+            setLocalTunnels([]);
+            setConsoleEpoch((e) => e + 1);
+            setConfirmSignOutOpen(false);
+            pushNotification({ severity: 'info', title: 'Signed out', body: 'Credentials cleared and active tunnels stopped.' });
         } catch (err) {
-            flash(String(err));
+            pushNotification({ severity: 'error', title: 'Sign out failed', body: String(err) });
+        } finally {
+            setSigningOut(false);
         }
-    }, [flash]);
+    }, [pushNotification]);
+
+    const notifyTunnelStarted = useCallback(
+        (started: ManagedTunnelSnapshot) => {
+            const url = started.public_urls[0];
+            pushNotification({
+                severity: 'success',
+                title: `Tunnel active: ${started.name}`,
+                body: url || started.local_target,
+                actions: url
+                    ? [
+                          {
+                              label: 'Copy URL',
+                              variant: 'secondary',
+                              run: async () => {
+                                  await copyToClipboard(url);
+                                  pushNotification({ severity: 'success', title: 'Copied URL', body: url, durationMs: 2500 });
+                              },
+                          },
+                          {
+                              label: 'Open',
+                              variant: 'default',
+                              run: () => openExternalUrl(url),
+                          },
+                      ]
+                    : undefined,
+            });
+        },
+        [pushNotification],
+    );
+
+    const handleShareFolder = useCallback(
+        async (input: string | StartStaticFolderRequest) => {
+            const req: StartStaticFolderRequest =
+                typeof input === 'string' ? { folder_path: input, spa: true } : input;
+            const folderName = req.name || req.folder_path.split(/[/\\]/).filter(Boolean).pop() || 'Static Folder';
+            const pendingId = `pending-static-${Date.now()}`;
+
+            setPendingStarts((prev) => [
+                ...prev,
+                { id: pendingId, label: folderName, target: req.folder_path, kind: 'static' },
+            ]);
+            navigateTo('tunnels');
+
+            try {
+                const started = await tunnelsStartStaticFolder(req);
+                setLocalTunnels((prev) => [...prev.filter((t) => t.id !== started.id), started]);
+                // Refresh settings so remembered recent_static_folders stays in sync immediately
+                settingsGet()
+                    .then((cfg) => {
+                        if (cfg?.desktop) setSettings(cfg);
+                    })
+                    .catch(() => {});
+                notifyTunnelStarted(started);
+            } catch (err) {
+                pushNotification({
+                    severity: 'error',
+                    title: `Failed sharing ${folderName}`,
+                    body: String(err),
+                });
+            } finally {
+                setPendingStarts((prev) => prev.filter((p) => p.id !== pendingId));
+            }
+        },
+        [navigateTo, notifyTunnelStarted, pushNotification],
+    );
+
+    const handleRemoveSavedFolder = useCallback(
+        async (path: string) => {
+            const current = settings.desktop.recent_static_folders ?? [];
+            const nextFolders = current.filter((f) => f.path !== path);
+            const nextDesktop = { ...settings.desktop, recent_static_folders: nextFolders };
+            setSettings((prev) => ({ ...prev, desktop: nextDesktop }));
+            try {
+                const saved = await settingsSave({ desktop: nextDesktop });
+                if (saved?.desktop) setSettings(saved);
+            } catch (err) {
+                pushNotification({ severity: 'error', title: 'Could not remove folder', body: String(err) });
+            }
+        },
+        [pushNotification, settings.desktop],
+    );
+
+    const handleShareService = useCallback(
+        async (svc: DiscoveredService) => {
+            const pendingId = `pending-svc-${svc.id}-${Date.now()}`;
+            setPendingStarts((prev) => [
+                ...prev,
+                { id: pendingId, label: svc.name, target: svc.target, kind: svc.protocol },
+            ]);
+            navigateTo('tunnels');
+
+            try {
+                const started =
+                    svc.protocol === 'tcp'
+                        ? await tunnelsStartTcp({ name: svc.name, target: svc.target })
+                        : await tunnelsStartHttp({
+                              name: svc.name,
+                              target: svc.target,
+                              subdomain: svc.suggested_subdomain,
+                              replay_inbox: true,
+                          });
+                setLocalTunnels((prev) => [...prev.filter((t) => t.id !== started.id), started]);
+                notifyTunnelStarted(started);
+            } catch (err) {
+                pushNotification({
+                    severity: 'error',
+                    title: `Could not expose ${svc.name}`,
+                    body: String(err),
+                });
+            } finally {
+                setPendingStarts((prev) => prev.filter((p) => p.id !== pendingId));
+            }
+        },
+        [navigateTo, notifyTunnelStarted, pushNotification],
+    );
+
+    const handleStopTunnel = useCallback(
+        async (id: string) => {
+            if (id.startsWith('cloud:')) {
+                const remoteId = id.slice('cloud:'.length);
+                try {
+                    await cloudTunnelDisconnect(remoteId);
+                    setCloudTunnels((prev) => prev.filter((t) => t.id !== id));
+                    pushNotification({ severity: 'info', title: 'Disconnected CLI tunnel' });
+                } catch (err) {
+                    pushNotification({ severity: 'error', title: 'Disconnect error', body: String(err) });
+                }
+                return;
+            }
+            await tunnelsStop(id);
+            setLocalTunnels((prev) => prev.filter((t) => t.id !== id));
+            pushNotification({ severity: 'info', title: 'Tunnel stopped', durationMs: 3000 });
+        },
+        [pushNotification],
+    );
+
+    const handleStopAll = useCallback(async () => {
+        setStoppingAll(true);
+        try {
+            await tunnelsStopAll();
+            setLocalTunnels([]);
+            if (cloudTunnels.length > 0) {
+                await Promise.allSettled(cloudTunnels.map((t) => cloudTunnelDisconnect(t.id.slice('cloud:'.length))));
+                setCloudTunnels([]);
+            }
+            setConfirmStopAllOpen(false);
+            pushNotification({ severity: 'info', title: 'Stopped all active tunnels' });
+        } finally {
+            setStoppingAll(false);
+        }
+    }, [cloudTunnels, pushNotification]);
 
     useEffect(() => {
         const onKeyDown = (e: KeyboardEvent) => {
@@ -347,7 +581,69 @@ export function WorkbenchApp() {
             });
             const l7 = await listen('tauri://drag-enter', () => setDraggingFolder(true));
             const l8 = await listen('tauri://drag-leave', () => setDraggingFolder(false));
-            unlisteners.push(l1, l2, l3, l4, l5, l6, l7, l8);
+            const l9 = await listen('settings://updated', () => {
+                if (!cancelled) {
+                    settingsGet()
+                        .then((cfg) => {
+                            if (cfg?.desktop) setSettings(cfg);
+                        })
+                        .catch(() => {});
+                }
+            });
+            const l10 = await listen<AppNotificationPayload>('app://notification', (ev) => {
+                if (cancelled) return;
+                const payload = ev.payload;
+                const actions: NotificationAction[] = [];
+
+                if (payload.kind === 'breakpoint') {
+                    actions.push({
+                        label: 'Inspect & Mutate',
+                        variant: 'default',
+                        run: () => navigateTo('intercept'),
+                    });
+                } else if (payload.kind === 'http_5xx' && payload.entry_id) {
+                    const entryId = payload.entry_id;
+                    actions.push({
+                        label: 'Inspect',
+                        variant: 'secondary',
+                        run: () => {
+                            setFocusEntryId(entryId);
+                            navigateTo('inspector');
+                        },
+                    });
+                    actions.push({
+                        label: 'Replay',
+                        variant: 'default',
+                        run: async () => {
+                            const created = await inspectorReplay(entryId);
+                            setFocusEntryId(created.id);
+                            void refreshInspector();
+                            navigateTo('inspector');
+                        },
+                    });
+                } else if (payload.kind === 'disconnect') {
+                    actions.push({
+                        label: 'View Tunnels',
+                        variant: 'secondary',
+                        run: () => navigateTo('tunnels'),
+                    });
+                } else if (payload.kind === 'inbox_replay') {
+                    actions.push({
+                        label: 'Open Inbox',
+                        variant: 'secondary',
+                        run: () => navigateTo('inbox'),
+                    });
+                }
+
+                pushNotification({
+                    severity: payload.severity,
+                    title: payload.title,
+                    body: payload.body,
+                    actions: actions.length > 0 ? actions : undefined,
+                });
+            });
+
+            unlisteners.push(l1, l2, l3, l4, l5, l6, l7, l8, l9, l10);
         }
 
         void setupListeners();
@@ -355,63 +651,7 @@ export function WorkbenchApp() {
             cancelled = true;
             for (const unlisten of unlisteners) unlisten();
         };
-    }, [flash, navigateTo, refreshInspector]);
-
-    async function handleShareFolder(folderPath: string) {
-        try {
-            const started = await tunnelsStartStaticFolder({ folder_path: folderPath, spa: true });
-            setLocalTunnels((prev) => [...prev.filter((t) => t.id !== started.id), started]);
-            navigateTo('tunnels');
-            flash(`Sharing folder ${started.name}`);
-        } catch (err) {
-            flash(`Folder share error: ${String(err)}`);
-        }
-    }
-
-    async function handleShareService(svc: DiscoveredService) {
-        try {
-            const started =
-                svc.protocol === 'tcp'
-                    ? await tunnelsStartTcp({ name: svc.name, target: svc.target })
-                    : await tunnelsStartHttp({
-                          name: svc.name,
-                          target: svc.target,
-                          subdomain: svc.suggested_subdomain,
-                          replay_inbox: true,
-                      });
-            setLocalTunnels((prev) => [...prev.filter((t) => t.id !== started.id), started]);
-            navigateTo('tunnels');
-            flash(`Started tunnel for ${svc.name}`);
-        } catch (err) {
-            flash(String(err));
-        }
-    }
-
-    async function handleStopTunnel(id: string) {
-        if (id.startsWith('cloud:')) {
-            const remoteId = id.slice('cloud:'.length);
-            try {
-                await cloudTunnelDisconnect(remoteId);
-                setCloudTunnels((prev) => prev.filter((t) => t.id !== id));
-                flash('Disconnected CLI tunnel.');
-            } catch (err) {
-                flash(`Disconnect error: ${String(err)}`);
-            }
-            return;
-        }
-        await tunnelsStop(id);
-        setLocalTunnels((prev) => prev.filter((t) => t.id !== id));
-    }
-
-    async function handleStopAll() {
-        await tunnelsStopAll();
-        setLocalTunnels([]);
-        if (cloudTunnels.length > 0) {
-            await Promise.allSettled(cloudTunnels.map((t) => cloudTunnelDisconnect(t.id.slice('cloud:'.length))));
-            setCloudTunnels([]);
-        }
-        flash('Stopped all active tunnels.');
-    }
+    }, [handleShareFolder, navigateTo, pushNotification, refreshInspector]);
 
     const displayName = profile?.workspaceName ?? (settings.has_auth_token ? 'Telpora Workspace' : 'Local Runtime');
     const displaySub =
@@ -426,9 +666,30 @@ export function WorkbenchApp() {
     const sections: AppShellNavSection[] = [
         {
             items: [
-                { id: 'tunnels', label: 'Tunnels', icon: <Radio />, badge: tunnels.length, active: activeView === 'tunnels', onSelect: () => navigateTo('tunnels') },
-                { id: 'inspector', label: 'Inspector', icon: <Activity />, badge: entries.length, active: activeView === 'inspector', onSelect: () => navigateTo('inspector') },
-                { id: 'intercept', label: 'Intercept', icon: <PauseCircle />, badge: paused.length, active: activeView === 'intercept', onSelect: () => navigateTo('intercept') },
+                {
+                    id: 'tunnels',
+                    label: 'Tunnels',
+                    icon: <Radio />,
+                    badge: tunnels.length + pendingStarts.length,
+                    active: activeView === 'tunnels',
+                    onSelect: () => navigateTo('tunnels'),
+                },
+                {
+                    id: 'inspector',
+                    label: 'Inspector',
+                    icon: <Activity />,
+                    badge: entries.length,
+                    active: activeView === 'inspector',
+                    onSelect: () => navigateTo('inspector'),
+                },
+                {
+                    id: 'intercept',
+                    label: 'Intercept',
+                    icon: <PauseCircle />,
+                    badge: paused.length,
+                    active: activeView === 'intercept',
+                    onSelect: () => navigateTo('intercept'),
+                },
                 { id: 'stacks', label: 'Stacks', icon: <Layers />, active: activeView === 'stacks', onSelect: () => navigateTo('stacks') },
             ],
         },
@@ -463,7 +724,7 @@ export function WorkbenchApp() {
                 isDark={isDark}
                 onToggleTheme={() => void handleToggleTheme()}
                 titlebarEnd={
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1.5">
                         {paused.length > 0 && (
                             <button
                                 type="button"
@@ -473,11 +734,16 @@ export function WorkbenchApp() {
                                 {paused.length} paused
                             </button>
                         )}
-                        {toast && (
-                            <span className="rounded-full bg-card px-3 py-1 text-[11px] font-medium text-foreground">
-                                {toast}
-                            </span>
-                        )}
+                        <NotificationBell
+                            items={notifications}
+                            onMarkAllRead={() =>
+                                setNotifications((prev) => prev.map((n) => ({ ...n, read: true })))
+                            }
+                            onClearAll={() => setNotifications([])}
+                            onDismissItem={(id) =>
+                                setNotifications((prev) => prev.filter((n) => n.id !== id))
+                            }
+                        />
                         <button
                             type="button"
                             onClick={() => setPaletteOpen(true)}
@@ -598,7 +864,10 @@ export function WorkbenchApp() {
                             <DropdownMenuSeparator />
 
                             {settings.has_auth_token ? (
-                                <DropdownMenuItem variant="destructive" onClick={() => void handleAccountSignOut()}>
+                                <DropdownMenuItem
+                                    variant="destructive"
+                                    onClick={() => setConfirmSignOutOpen(true)}
+                                >
                                     <LogOut className="size-4" />
                                     <span>Sign out</span>
                                 </DropdownMenuItem>
@@ -615,7 +884,9 @@ export function WorkbenchApp() {
                 {activeView === 'tunnels' && (
                     <TunnelsView
                         tunnels={tunnels}
+                        pendingStarts={pendingStarts}
                         services={services}
+                        savedFolders={settings.desktop.recent_static_folders ?? []}
                         defaultRegion={settings.default_region}
                         draggingFolder={draggingFolder}
                         onOpenQuickShare={(preset) => {
@@ -623,6 +894,7 @@ export function WorkbenchApp() {
                             setQuickShareOpen(true);
                         }}
                         onShareFolder={handleShareFolder}
+                        onRemoveSavedFolder={handleRemoveSavedFolder}
                         onShareService={handleShareService}
                         onStopTunnel={handleStopTunnel}
                         onStopAll={handleStopAll}
@@ -631,46 +903,62 @@ export function WorkbenchApp() {
                     />
                 )}
                 {activeView === 'inspector' && (
-                    <InspectorView entries={entries} onEntriesChanged={() => void refreshInspector()} />
+                    <InspectorView
+                        entries={entries}
+                        focusEntryId={focusEntryId}
+                        onClearFocusEntry={() => setFocusEntryId(null)}
+                        onEntriesChanged={() => void refreshInspector()}
+                    />
                 )}
                 {activeView === 'intercept' && (
                     <InterceptView pausedFromEvents={paused} onPausedChanged={setPaused} />
                 )}
-                {activeView === 'inbox' && <InboxView />}
+                {activeView === 'inbox' && <InboxView key={`inbox-${consoleEpoch}`} />}
                 {activeView === 'stacks' && (
                     <StacksView
                         recentPaths={settings.desktop.recent_stack_paths}
                         activeTunnels={tunnels}
-                        onStackStarted={(started) =>
-                            setLocalTunnels((prev) => [...prev.filter((t) => t.id !== started.id), started])
-                        }
+                        onStackStarted={(started) => {
+                            setLocalTunnels((prev) => [...prev.filter((t) => t.id !== started.id), started]);
+                            notifyTunnelStarted(started);
+                        }}
                     />
                 )}
-                {activeView === 'resources' && <ResourcesView />}
-                {activeView === 'alerts' && <AlertsView />}
+                {activeView === 'resources' && <ResourcesView key={`resources-${consoleEpoch}`} />}
+                {activeView === 'alerts' && <AlertsView key={`alerts-${consoleEpoch}`} />}
                 {activeView === 'regions' && (
                     <RegionsView
+                        key={`regions-${consoleEpoch}`}
                         selectedRegion={settings.default_region}
                         onRegionChanged={(region) => setSettings((s) => ({ ...s, default_region: region }))}
                     />
                 )}
                 {activeView === 'settings' && (
-                    <SettingsView settings={settings} entries={entries} onSettingsUpdated={setSettings} />
+                    <SettingsView
+                        key={`settings-${consoleEpoch}`}
+                        settings={settings}
+                        entries={entries}
+                        onSettingsUpdated={setSettings}
+                        onConsoleSwitched={handleConsoleSwitched}
+                    />
                 )}
             </AppShell>
 
             <QuickShareDialog
-                key={`${quickSharePreset.mode ?? 'http'}-${quickSharePreset.target ?? ''}-${quickShareOpen ? 'open' : 'closed'}`}
+                key={`${quickSharePreset.mode ?? 'http'}-${quickSharePreset.target ?? ''}-${quickSharePreset.folderPath ?? ''}-${quickShareOpen ? 'open' : 'closed'}`}
                 open={quickShareOpen}
                 onOpenChange={setQuickShareOpen}
                 defaultRegion={settings.default_region}
-                initialMode={quickSharePreset.mode ?? 'http'}
-                initialTarget={quickSharePreset.target ?? '3000'}
-                initialSubdomain={quickSharePreset.subdomain ?? ''}
+                preset={quickSharePreset}
                 onStarted={(started) => {
                     setLocalTunnels((prev) => [...prev.filter((t) => t.id !== started.id), started]);
+                    settingsGet()
+                        .then((cfg) => {
+                            if (cfg?.desktop) setSettings(cfg);
+                        })
+                        .catch(() => {});
                     navigateTo('tunnels');
-                    flash(`Started ${started.name}`);
+                    notifyTunnelStarted(started);
                 }}
             />
 
@@ -693,19 +981,42 @@ export function WorkbenchApp() {
                 onShareService={(svc) => void handleShareService(svc)}
                 onCopyUrl={(url) => {
                     void copyToClipboard(url);
-                    flash(`Copied ${url}`);
+                    pushNotification({ severity: 'success', title: 'Copied URL', body: url, durationMs: 2500 });
                 }}
-                onStopAll={() => void handleStopAll()}
+                onStopAll={() => setConfirmStopAllOpen(true)}
                 onReplayEntry={(id) => {
-                    void inspectorReplay(id).then(() => {
+                    void inspectorReplay(id).then((created) => {
+                        setFocusEntryId(created.id);
                         void refreshInspector();
                         navigateTo('inspector');
-                        flash('Replayed 5xx request.');
+                        pushNotification({ severity: 'info', title: 'Replayed 5xx request', body: `${created.method} ${created.path}` });
                     });
                 }}
             />
 
             <QrModal url={qrUrl} onClose={() => setQrUrl(null)} />
+
+            <NotificationToastStack items={notifications} onDismissToast={dismissToast} />
+
+            <ConfirmDialog
+                open={confirmSignOutOpen}
+                onOpenChange={setConfirmSignOutOpen}
+                title="Sign out of Telpora?"
+                description="This removes your saved API token from Desktop and CLI and stops all active tunnels."
+                confirmLabel="Sign out"
+                busy={signingOut}
+                onConfirm={handleAccountSignOut}
+            />
+
+            <ConfirmDialog
+                open={confirmStopAllOpen}
+                onOpenChange={setConfirmStopAllOpen}
+                title={`Stop all ${tunnels.length} active tunnels?`}
+                description="Every active local and CLI tunnel will disconnect immediately."
+                confirmLabel="Stop All Tunnels"
+                busy={stoppingAll}
+                onConfirm={handleStopAll}
+            />
         </>
     );
 }

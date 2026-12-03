@@ -1,7 +1,8 @@
 use serde_json::Value;
-use tauri::State;
+use tauri::{AppHandle, State};
 use telpora_client::auth::{DeviceCodeSession, DeviceFlowPollState, poll_device_flow_once, start_device_flow};
 
+use crate::commands::system::{DesktopSettingsResponse, settings_get};
 use crate::state::AppState;
 
 #[tauri::command]
@@ -68,4 +69,30 @@ pub async fn auth_logout(state: State<'_, AppState>) -> Result<(), String> {
     let mut cfg = state.load_config()?;
     cfg.clear_token()
         .map_err(|e| format!("Failed clearing credentials: {e}"))
+}
+
+#[tauri::command]
+pub async fn auth_switch_console_url(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    control_url: String,
+) -> Result<DesktopSettingsResponse, String> {
+    let normalized = control_url.trim().trim_end_matches('/').to_owned();
+    if normalized.is_empty() {
+        return Err("Console URL cannot be empty.".to_owned());
+    }
+    if !(normalized.starts_with("https://") || normalized.starts_with("http://")) {
+        return Err("Console URL must start with https:// or http://.".to_owned());
+    }
+
+    // Stop active tunnels and wipe old Console credentials & domain state cleanly.
+    let _ = state.tunnels_stop_all().await;
+    let mut cfg = state.load_config()?;
+    cfg.control_url = normalized;
+    cfg.default_domain.clear();
+    cfg.default_region = "auto".to_owned();
+    cfg.clear_token()
+        .map_err(|e| format!("Failed resetting Console URL state: {e}"))?;
+
+    settings_get(app, state).await
 }

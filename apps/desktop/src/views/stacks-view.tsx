@@ -1,14 +1,16 @@
-import { FolderOpen, Layers, Play, Plus, Save, Square, Trash2 } from 'lucide-react';
+import { FolderOpen, Layers, Loader2, Play, Plus, Save, Square, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { Badge } from '@telpora/ui/badge';
 import { Button } from '@telpora/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@telpora/ui/card';
 import { Input } from '@telpora/ui/input';
-import { NativeSelect as Select } from '@telpora/ui/native-select';
 import { PageHeader } from '@telpora/ui/page-header';
-import { Textarea } from '@telpora/ui/textarea';
 import { Switch } from '@telpora/ui/switch';
+import { AppSelect } from '@/components/app-select';
+import { CodeEditor } from '@/components/code-editor';
+import { ConfirmDialog } from '@/components/confirm-dialog';
+import { HeaderKvEditor, pairsToRows, rowsToPairs } from '@/components/header-kv-editor';
 import {
     pickTomlFileDialog,
     saveTomlFileDialog,
@@ -26,6 +28,11 @@ interface StacksViewProps {
     activeTunnels: ManagedTunnelSnapshot[];
     onStackStarted: (t: ManagedTunnelSnapshot) => void;
 }
+
+const KIND_OPTIONS = [
+    { value: 'http', label: 'http' },
+    { value: 'tcp', label: 'tcp' },
+];
 
 function emptyTunnel(kind: 'http' | 'tcp' = 'http'): ProjectTunnelConfig {
     return {
@@ -67,6 +74,14 @@ function defaultStack(): ProjectConfig {
     };
 }
 
+function mapToRecord(pairs: [string, string][]): Record<string, string> {
+    const out: Record<string, string> = {};
+    for (const [k, v] of pairs) {
+        if (k.trim()) out[k.trim()] = v;
+    }
+    return out;
+}
+
 export function StacksView({ recentPaths, activeTunnels, onStackStarted }: StacksViewProps) {
     const [filePath, setFilePath] = useState<string>('');
     const [config, setConfig] = useState<ProjectConfig>(defaultStack);
@@ -75,6 +90,9 @@ export function StacksView({ recentPaths, activeTunnels, onStackStarted }: Stack
     const [status, setStatus] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [runningStackId, setRunningStackId] = useState<string | null>(null);
+    const [busyAction, setBusyAction] = useState<string | null>(null);
+    const [confirmStopStack, setConfirmStopStack] = useState(false);
+    const [confirmRemoveKey, setConfirmRemoveKey] = useState<string | null>(null);
 
     useEffect(() => {
         stackFormatToml(config)
@@ -93,6 +111,7 @@ export function StacksView({ recentPaths, activeTunnels, onStackStarted }: Stack
         const path = pathOverride ?? (await pickTomlFileDialog('Open telpora.toml'));
         if (!path) return;
         setError(null);
+        setBusyAction('open');
         try {
             const loaded = await stackLoadFile(path);
             setFilePath(loaded.path);
@@ -101,6 +120,8 @@ export function StacksView({ recentPaths, activeTunnels, onStackStarted }: Stack
             setStatus(`Loaded ${loaded.path}`);
         } catch (err) {
             setError(String(err));
+        } finally {
+            setBusyAction(null);
         }
     }
 
@@ -108,6 +129,7 @@ export function StacksView({ recentPaths, activeTunnels, onStackStarted }: Stack
         const targetPath = filePath || (await saveTomlFileDialog('telpora.toml'));
         if (!targetPath) return;
         setError(null);
+        setBusyAction('save');
         try {
             const formatted = await stackSaveFile(targetPath, config);
             setFilePath(targetPath);
@@ -115,22 +137,28 @@ export function StacksView({ recentPaths, activeTunnels, onStackStarted }: Stack
             setStatus(`Saved ${targetPath}`);
         } catch (err) {
             setError(String(err));
+        } finally {
+            setBusyAction(null);
         }
     }
 
     async function handleApplyRawToml() {
         setError(null);
+        setBusyAction('parse');
         try {
             const parsed = await stackParseToml(rawToml);
             setConfig(parsed);
             setStatus('Parsed TOML into visual stack editor.');
         } catch (err) {
             setError(String(err));
+        } finally {
+            setBusyAction(null);
         }
     }
 
     async function handleStartStack() {
         setError(null);
+        setBusyAction('start');
         try {
             const name = filePath ? filePath.split('/').slice(-2).join('/') : 'telpora.toml';
             const started = await stackStart(name, config);
@@ -139,14 +167,22 @@ export function StacksView({ recentPaths, activeTunnels, onStackStarted }: Stack
             setStatus('Stack started.');
         } catch (err) {
             setError(String(err));
+        } finally {
+            setBusyAction(null);
         }
     }
 
-    async function handleStopStack() {
+    async function handleConfirmStopStack() {
         if (!activeStack) return;
-        await stackStop(activeStack.id);
-        setRunningStackId(null);
-        setStatus('Stack stopped.');
+        setBusyAction('stop');
+        try {
+            await stackStop(activeStack.id);
+            setRunningStackId(null);
+            setConfirmStopStack(false);
+            setStatus('Stack stopped.');
+        } finally {
+            setBusyAction(null);
+        }
     }
 
     function updateTunnel(key: string, updater: (t: ProjectTunnelConfig) => ProjectTunnelConfig) {
@@ -160,7 +196,11 @@ export function StacksView({ recentPaths, activeTunnels, onStackStarted }: Stack
     }
 
     function addTunnel() {
-        const key = newKey.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '') || `svc-${Object.keys(config.tunnels).length + 1}`;
+        const key =
+            newKey
+                .trim()
+                .toLowerCase()
+                .replace(/[^a-z0-9_-]/g, '') || `svc-${Object.keys(config.tunnels).length + 1}`;
         setConfig((prev) => ({
             ...prev,
             tunnels: { ...prev.tunnels, [key]: emptyTunnel('http') },
@@ -168,12 +208,15 @@ export function StacksView({ recentPaths, activeTunnels, onStackStarted }: Stack
         setNewKey('');
     }
 
-    function removeTunnel(key: string) {
+    function confirmDeleteTunnel() {
+        if (!confirmRemoveKey) return;
+        const target = confirmRemoveKey;
         setConfig((prev) => {
             const next = { ...prev.tunnels };
-            delete next[key];
+            delete next[target];
             return { ...prev, tunnels: next };
         });
+        setConfirmRemoveKey(null);
     }
 
     return (
@@ -181,22 +224,61 @@ export function StacksView({ recentPaths, activeTunnels, onStackStarted }: Stack
             <PageHeader
                 className="mb-0"
                 title="Stacks"
-                description="Visual multi-tunnel stack builder with two-way telpora.toml sync and edge security policies."
+                description="Visual multi-tunnel stack builder with two-way telpora.toml CodeMirror sync and edge security policies."
                 actions={
                     <>
-                        <Button variant="outline" size="sm" onClick={() => void handleOpen()}>
-                            <FolderOpen className="size-3.5" /> Open File
+                        <Button
+                            variant="outline"
+                            size="default"
+                            disabled={busyAction !== null}
+                            onClick={() => void handleOpen()}
+                        >
+                            {busyAction === 'open' ? (
+                                <Loader2 className="size-4 animate-spin" />
+                            ) : (
+                                <FolderOpen className="size-4" />
+                            )}
+                            Open File
                         </Button>
-                        <Button variant="outline" size="sm" onClick={() => void handleSave()}>
-                            <Save className="size-3.5" /> Save TOML
+                        <Button
+                            variant="outline"
+                            size="default"
+                            disabled={busyAction !== null}
+                            onClick={() => void handleSave()}
+                        >
+                            {busyAction === 'save' ? (
+                                <Loader2 className="size-4 animate-spin" />
+                            ) : (
+                                <Save className="size-4" />
+                            )}
+                            Save TOML
                         </Button>
                         {activeStack ? (
-                            <Button variant="destructive" size="sm" onClick={() => void handleStopStack()}>
-                                <Square className="size-3.5" /> Stop Stack
+                            <Button
+                                variant="destructive"
+                                size="default"
+                                disabled={busyAction !== null}
+                                onClick={() => setConfirmStopStack(true)}
+                            >
+                                {busyAction === 'stop' ? (
+                                    <Loader2 className="size-4 animate-spin" />
+                                ) : (
+                                    <Square className="size-3.5" />
+                                )}
+                                Stop Stack
                             </Button>
                         ) : (
-                            <Button onClick={() => void handleStartStack()}>
-                                <Play className="size-4" /> Start Stack
+                            <Button
+                                size="default"
+                                disabled={busyAction !== null}
+                                onClick={() => void handleStartStack()}
+                            >
+                                {busyAction === 'start' ? (
+                                    <Loader2 className="size-4 animate-spin" />
+                                ) : (
+                                    <Play className="size-4" />
+                                )}
+                                {busyAction === 'start' ? 'Starting…' : 'Start Stack'}
                             </Button>
                         )}
                     </>
@@ -211,7 +293,7 @@ export function StacksView({ recentPaths, activeTunnels, onStackStarted }: Stack
                             key={p}
                             type="button"
                             onClick={() => void handleOpen(p)}
-                            className="cursor-pointer rounded border border-border bg-card px-2 py-0.5 font-mono text-muted-foreground hover:text-foreground"
+                            className="max-w-xs cursor-pointer truncate rounded-lg border border-border bg-card px-2.5 py-1 font-mono text-muted-foreground hover:text-foreground"
                         >
                             {p}
                         </button>
@@ -219,18 +301,30 @@ export function StacksView({ recentPaths, activeTunnels, onStackStarted }: Stack
                 </div>
             )}
 
-            {status && <div className="rounded-md border border-brand-accent/30 bg-brand-accent/10 px-3 py-1.5 text-xs">{status}</div>}
-            {error && <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-1.5 text-xs text-destructive">{error}</div>}
+            {status && (
+                <div className="rounded-xl border border-success/30 bg-success/10 px-3.5 py-2 text-xs text-success">
+                    {status}
+                </div>
+            )}
+            {error && (
+                <div className="rounded-xl border border-destructive/30 bg-destructive/10 px-3.5 py-2 text-xs text-destructive">
+                    {error}
+                </div>
+            )}
 
-            <div className="grid grid-cols-12 gap-4">
+            <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
                 {/* Visual Builder */}
-                <div className="col-span-7 space-y-3">
+                <div className="min-w-0 space-y-3 xl:col-span-7">
                     <Card>
-                        <CardHeader>
+                        <CardHeader className="flex flex-wrap items-center justify-between gap-2">
                             <CardTitle>Stack Globals</CardTitle>
-                            {filePath && <Badge variant="outline" className="font-mono text-[10px]">{filePath}</Badge>}
+                            {filePath && (
+                                <Badge variant="outline" className="max-w-full truncate font-mono text-[10px]">
+                                    {filePath}
+                                </Badge>
+                            )}
                         </CardHeader>
-                        <CardContent className="grid grid-cols-2 gap-3">
+                        <CardContent className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                             <label className="space-y-1">
                                 <span className="text-[11px] text-muted-foreground">Region</span>
                                 <Input
@@ -245,7 +339,10 @@ export function StacksView({ recentPaths, activeTunnels, onStackStarted }: Stack
                                     type="number"
                                     value={config.inspector_port ?? 4040}
                                     onChange={(e) =>
-                                        setConfig((c) => ({ ...c, inspector_port: Number.parseInt(e.target.value, 10) || 4040 }))
+                                        setConfig((c) => ({
+                                            ...c,
+                                            inspector_port: Number.parseInt(e.target.value, 10) || 4040,
+                                        }))
                                     }
                                     className="font-mono"
                                 />
@@ -255,33 +352,39 @@ export function StacksView({ recentPaths, activeTunnels, onStackStarted }: Stack
 
                     {Object.entries(config.tunnels).map(([key, t]) => (
                         <Card key={key}>
-                            <CardHeader>
-                                <div className="flex items-center gap-2">
-                                    <Layers className="size-3.5 text-brand-accent" />
-                                    <CardTitle className="font-mono">[tunnels.{key}]</CardTitle>
+                            <CardHeader className="flex items-center justify-between gap-2">
+                                <div className="flex min-w-0 items-center gap-2">
+                                    <Layers className="size-3.5 shrink-0 text-success" />
+                                    <CardTitle className="truncate font-mono">[tunnels.{key}]</CardTitle>
                                 </div>
-                                <Button variant="ghost" size="icon" onClick={() => removeTunnel(key)}>
-                                    <Trash2 className="size-3.5 text-muted-foreground" />
+                                <Button
+                                    variant="ghost"
+                                    size="icon-sm"
+                                    aria-label={`Remove ${key}`}
+                                    onClick={() => setConfirmRemoveKey(key)}
+                                >
+                                    <Trash2 className="size-3.5 text-muted-foreground hover:text-destructive" />
                                 </Button>
                             </CardHeader>
                             <CardContent className="space-y-3">
-                                <div className="grid grid-cols-3 gap-2">
-                                    <label className="space-y-1">
-                                        <span className="text-[11px] text-muted-foreground">Kind</span>
-                                        <Select
+                                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                                    <div className="space-y-1">
+                                        <span className="block text-[11px] text-muted-foreground">Kind</span>
+                                        <AppSelect
                                             value={t.kind}
-                                            onChange={(e) => updateTunnel(key, (x) => ({ ...x, kind: e.target.value }))}
-                                            className="w-full font-mono"
-                                        >
-                                            <option value="http">http</option>
-                                            <option value="tcp">tcp</option>
-                                        </Select>
-                                    </label>
-                                    <label className="col-span-2 space-y-1">
+                                            onValueChange={(v) => updateTunnel(key, (x) => ({ ...x, kind: v }))}
+                                            options={KIND_OPTIONS}
+                                            className="font-mono"
+                                            aria-label={`Kind for ${key}`}
+                                        />
+                                    </div>
+                                    <label className="space-y-1 sm:col-span-2">
                                         <span className="text-[11px] text-muted-foreground">Local Target</span>
                                         <Input
                                             value={t.target}
-                                            onChange={(e) => updateTunnel(key, (x) => ({ ...x, target: e.target.value }))}
+                                            onChange={(e) =>
+                                                updateTunnel(key, (x) => ({ ...x, target: e.target.value }))
+                                            }
                                             className="font-mono"
                                         />
                                     </label>
@@ -289,13 +392,16 @@ export function StacksView({ recentPaths, activeTunnels, onStackStarted }: Stack
 
                                 {t.kind === 'http' ? (
                                     <>
-                                        <div className="grid grid-cols-2 gap-2">
+                                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                                             <label className="space-y-1">
                                                 <span className="text-[11px] text-muted-foreground">Subdomain</span>
                                                 <Input
                                                     value={t.subdomain ?? ''}
                                                     onChange={(e) =>
-                                                        updateTunnel(key, (x) => ({ ...x, subdomain: e.target.value || null }))
+                                                        updateTunnel(key, (x) => ({
+                                                            ...x,
+                                                            subdomain: e.target.value || null,
+                                                        }))
                                                     }
                                                     className="font-mono"
                                                 />
@@ -305,14 +411,17 @@ export function StacksView({ recentPaths, activeTunnels, onStackStarted }: Stack
                                                 <Input
                                                     value={t.domain ?? ''}
                                                     onChange={(e) =>
-                                                        updateTunnel(key, (x) => ({ ...x, domain: e.target.value || null }))
+                                                        updateTunnel(key, (x) => ({
+                                                            ...x,
+                                                            domain: e.target.value || null,
+                                                        }))
                                                     }
                                                     className="font-mono"
                                                 />
                                             </label>
                                         </div>
 
-                                        <div className="grid grid-cols-2 gap-2">
+                                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                                             <label className="space-y-1">
                                                 <span className="text-[11px] text-muted-foreground">Basic Auth</span>
                                                 <Input
@@ -321,7 +430,10 @@ export function StacksView({ recentPaths, activeTunnels, onStackStarted }: Stack
                                                     onChange={(e) =>
                                                         updateTunnel(key, (x) => ({
                                                             ...x,
-                                                            policy: { ...x.policy, basic_auth: e.target.value || null },
+                                                            policy: {
+                                                                ...x.policy,
+                                                                basic_auth: e.target.value || null,
+                                                            },
                                                         }))
                                                     }
                                                     className="font-mono"
@@ -335,7 +447,10 @@ export function StacksView({ recentPaths, activeTunnels, onStackStarted }: Stack
                                                     onChange={(e) =>
                                                         updateTunnel(key, (x) => ({
                                                             ...x,
-                                                            policy: { ...x.policy, verify_webhook: e.target.value || null },
+                                                            policy: {
+                                                                ...x.policy,
+                                                                verify_webhook: e.target.value || null,
+                                                            },
                                                         }))
                                                     }
                                                     className="font-mono"
@@ -343,9 +458,11 @@ export function StacksView({ recentPaths, activeTunnels, onStackStarted }: Stack
                                             </label>
                                         </div>
 
-                                        <div className="grid grid-cols-2 gap-2">
+                                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                                             <label className="space-y-1">
-                                                <span className="text-[11px] text-muted-foreground">Email OTP Allowlist</span>
+                                                <span className="text-[11px] text-muted-foreground">
+                                                    Email OTP Allowlist
+                                                </span>
                                                 <Input
                                                     placeholder="dev@acme.com"
                                                     value={t.policy.email_auth.join(', ')}
@@ -365,14 +482,19 @@ export function StacksView({ recentPaths, activeTunnels, onStackStarted }: Stack
                                                 />
                                             </label>
                                             <label className="space-y-1">
-                                                <span className="text-[11px] text-muted-foreground">Bearer Token Gate</span>
+                                                <span className="text-[11px] text-muted-foreground">
+                                                    Bearer Token Gate
+                                                </span>
                                                 <Input
                                                     placeholder="optional-secret"
                                                     value={t.policy.bearer_token ?? ''}
                                                     onChange={(e) =>
                                                         updateTunnel(key, (x) => ({
                                                             ...x,
-                                                            policy: { ...x.policy, bearer_token: e.target.value || null },
+                                                            policy: {
+                                                                ...x.policy,
+                                                                bearer_token: e.target.value || null,
+                                                            },
                                                         }))
                                                     }
                                                     className="font-mono"
@@ -380,7 +502,7 @@ export function StacksView({ recentPaths, activeTunnels, onStackStarted }: Stack
                                             </label>
                                         </div>
 
-                                        <div className="grid grid-cols-3 gap-2">
+                                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                                             <label className="space-y-1">
                                                 <span className="text-[11px] text-muted-foreground">Allow CIDRs</span>
                                                 <Input
@@ -443,9 +565,11 @@ export function StacksView({ recentPaths, activeTunnels, onStackStarted }: Stack
                                             </label>
                                         </div>
 
-                                        <div className="grid grid-cols-2 gap-2">
+                                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                                             <label className="space-y-1">
-                                                <span className="text-[11px] text-muted-foreground">Rate Limit (req/min)</span>
+                                                <span className="text-[11px] text-muted-foreground">
+                                                    Rate Limit (req/min)
+                                                </span>
                                                 <Input
                                                     type="number"
                                                     value={t.policy.rate_limit_rpm ?? ''}
@@ -454,7 +578,9 @@ export function StacksView({ recentPaths, activeTunnels, onStackStarted }: Stack
                                                             ...x,
                                                             policy: {
                                                                 ...x.policy,
-                                                                rate_limit_rpm: e.target.value ? Number.parseInt(e.target.value, 10) : null,
+                                                                rate_limit_rpm: e.target.value
+                                                                    ? Number.parseInt(e.target.value, 10)
+                                                                    : null,
                                                             },
                                                         }))
                                                     }
@@ -462,7 +588,9 @@ export function StacksView({ recentPaths, activeTunnels, onStackStarted }: Stack
                                                 />
                                             </label>
                                             <label className="space-y-1">
-                                                <span className="text-[11px] text-muted-foreground">Max Payload Bytes</span>
+                                                <span className="text-[11px] text-muted-foreground">
+                                                    Max Payload Bytes
+                                                </span>
                                                 <Input
                                                     type="number"
                                                     placeholder="5242880"
@@ -472,7 +600,9 @@ export function StacksView({ recentPaths, activeTunnels, onStackStarted }: Stack
                                                             ...x,
                                                             policy: {
                                                                 ...x.policy,
-                                                                max_payload_bytes: e.target.value ? Number.parseInt(e.target.value, 10) : null,
+                                                                max_payload_bytes: e.target.value
+                                                                    ? Number.parseInt(e.target.value, 10)
+                                                                    : null,
                                                             },
                                                         }))
                                                     }
@@ -482,16 +612,21 @@ export function StacksView({ recentPaths, activeTunnels, onStackStarted }: Stack
                                         </div>
 
                                         {/* Path-Prefix Routes */}
-                                        <div className="space-y-1.5 rounded-md border border-border bg-muted/30 p-2.5">
+                                        <div className="space-y-2 rounded-xl border border-border/70 bg-muted/20 p-3">
                                             <div className="flex items-center justify-between">
-                                                <span className="text-[11px] font-medium text-muted-foreground">Path-Prefix Routes</span>
+                                                <span className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+                                                    Path-Prefix Routes ({t.routes.length})
+                                                </span>
                                                 <Button
-                                                    variant="ghost"
+                                                    variant="secondary"
                                                     size="xs"
                                                     onClick={() =>
                                                         updateTunnel(key, (x) => ({
                                                             ...x,
-                                                            routes: [...x.routes, { prefix: '/api', target: 'http://127.0.0.1:4000' }],
+                                                            routes: [
+                                                                ...x.routes,
+                                                                { prefix: '/api', target: 'http://127.0.0.1:4000' },
+                                                            ],
                                                         }))
                                                     }
                                                 >
@@ -506,11 +641,13 @@ export function StacksView({ recentPaths, activeTunnels, onStackStarted }: Stack
                                                             updateTunnel(key, (x) => ({
                                                                 ...x,
                                                                 routes: x.routes.map((item, i) =>
-                                                                    i === rIdx ? { ...item, prefix: e.target.value } : item,
+                                                                    i === rIdx
+                                                                        ? { ...item, prefix: e.target.value }
+                                                                        : item,
                                                                 ),
                                                             }))
                                                         }
-                                                        className="w-28 font-mono"
+                                                        className="h-8 w-28 font-mono text-xs"
                                                         placeholder="/api"
                                                     />
                                                     <Input
@@ -519,16 +656,18 @@ export function StacksView({ recentPaths, activeTunnels, onStackStarted }: Stack
                                                             updateTunnel(key, (x) => ({
                                                                 ...x,
                                                                 routes: x.routes.map((item, i) =>
-                                                                    i === rIdx ? { ...item, target: e.target.value } : item,
+                                                                    i === rIdx
+                                                                        ? { ...item, target: e.target.value }
+                                                                        : item,
                                                                 ),
                                                             }))
                                                         }
-                                                        className="flex-1 font-mono"
+                                                        className="h-8 min-w-0 flex-1 font-mono text-xs"
                                                         placeholder="http://127.0.0.1:4000"
                                                     />
                                                     <Button
                                                         variant="ghost"
-                                                        size="icon"
+                                                        size="icon-xs"
                                                         onClick={() =>
                                                             updateTunnel(key, (x) => ({
                                                                 ...x,
@@ -543,88 +682,76 @@ export function StacksView({ recentPaths, activeTunnels, onStackStarted }: Stack
                                         </div>
 
                                         {/* Custom Request & Response Headers */}
-                                        <div className="grid grid-cols-2 gap-2">
-                                            <label className="space-y-1">
-                                                <span className="text-[11px] text-muted-foreground">Request Headers (`Key: Val` / line)</span>
-                                                <Textarea
-                                                    rows={2}
-                                                    value={Object.entries(t.headers.request_set)
-                                                        .map(([hk, hv]) => `${hk}: ${hv}`)
-                                                        .join('\n')}
-                                                    onChange={(e) => {
-                                                        const nextMap: Record<string, string> = {};
-                                                        for (const line of e.target.value.split('\n')) {
-                                                            const idx = line.indexOf(':');
-                                                            if (idx > 0) {
-                                                                nextMap[line.slice(0, idx).trim()] = line.slice(idx + 1).trim();
-                                                            }
-                                                        }
-                                                        updateTunnel(key, (x) => ({
-                                                            ...x,
-                                                            headers: { ...x.headers, request_set: nextMap },
-                                                        }));
-                                                    }}
-                                                    className="font-mono text-[11px]"
-                                                />
-                                            </label>
-                                            <label className="space-y-1">
-                                                <span className="text-[11px] text-muted-foreground">Response Headers (`Key: Val` / line)</span>
-                                                <Textarea
-                                                    rows={2}
-                                                    value={Object.entries(t.headers.response_set)
-                                                        .map(([hk, hv]) => `${hk}: ${hv}`)
-                                                        .join('\n')}
-                                                    onChange={(e) => {
-                                                        const nextMap: Record<string, string> = {};
-                                                        for (const line of e.target.value.split('\n')) {
-                                                            const idx = line.indexOf(':');
-                                                            if (idx > 0) {
-                                                                nextMap[line.slice(0, idx).trim()] = line.slice(idx + 1).trim();
-                                                            }
-                                                        }
-                                                        updateTunnel(key, (x) => ({
-                                                            ...x,
-                                                            headers: { ...x.headers, response_set: nextMap },
-                                                        }));
-                                                    }}
-                                                    className="font-mono text-[11px]"
-                                                />
-                                            </label>
-                                        </div>
+                                        <HeaderKvEditor
+                                            title="Inject Request Headers"
+                                            rows={pairsToRows(Object.entries(t.headers.request_set))}
+                                            onChange={(rows) =>
+                                                updateTunnel(key, (x) => ({
+                                                    ...x,
+                                                    headers: {
+                                                        ...x.headers,
+                                                        request_set: mapToRecord(rowsToPairs(rows)),
+                                                    },
+                                                }))
+                                            }
+                                        />
+                                        <HeaderKvEditor
+                                            title="Inject Response Headers"
+                                            rows={pairsToRows(Object.entries(t.headers.response_set))}
+                                            onChange={(rows) =>
+                                                updateTunnel(key, (x) => ({
+                                                    ...x,
+                                                    headers: {
+                                                        ...x.headers,
+                                                        response_set: mapToRecord(rowsToPairs(rows)),
+                                                    },
+                                                }))
+                                            }
+                                        />
 
                                         <div className="flex flex-wrap gap-4 pt-1">
                                             <label className="flex items-center gap-2 text-xs">
                                                 <Switch
                                                     checked={t.replay_inbox}
-                                                    onCheckedChange={(v) => updateTunnel(key, (x) => ({ ...x, replay_inbox: v }))}
+                                                    onCheckedChange={(v) =>
+                                                        updateTunnel(key, (x) => ({ ...x, replay_inbox: v }))
+                                                    }
                                                 />
                                                 Replay Inbox
                                             </label>
                                             <label className="flex items-center gap-2 text-xs">
                                                 <Switch
                                                     checked={t.vite}
-                                                    onCheckedChange={(v) => updateTunnel(key, (x) => ({ ...x, vite: v }))}
+                                                    onCheckedChange={(v) =>
+                                                        updateTunnel(key, (x) => ({ ...x, vite: v }))
+                                                    }
                                                 />
                                                 Vite HMR
                                             </label>
                                             <label className="flex items-center gap-2 text-xs">
                                                 <Switch
                                                     checked={t.prevent_cors}
-                                                    onCheckedChange={(v) => updateTunnel(key, (x) => ({ ...x, prevent_cors: v }))}
+                                                    onCheckedChange={(v) =>
+                                                        updateTunnel(key, (x) => ({ ...x, prevent_cors: v }))
+                                                    }
                                                 />
                                                 Prevent CORS
                                             </label>
                                             <label className="flex items-center gap-2 text-xs">
                                                 <Switch
                                                     checked={t.spa}
-                                                    onCheckedChange={(v) => updateTunnel(key, (x) => ({ ...x, spa: v }))}
+                                                    onCheckedChange={(v) =>
+                                                        updateTunnel(key, (x) => ({ ...x, spa: v }))
+                                                    }
                                                 />
                                                 SPA Fallback
                                             </label>
                                             <label className="flex items-center gap-2 text-xs">
                                                 <Switch
                                                     checked={t.dir_listing}
-                                                    onCheckedChange={(v) => updateTunnel(key, (x) => ({ ...x, dir_listing: v }))}
+                                                    onCheckedChange={(v) =>
+                                                        updateTunnel(key, (x) => ({ ...x, dir_listing: v }))
+                                                    }
                                                 />
                                                 Dir Listing
                                             </label>
@@ -651,39 +778,65 @@ export function StacksView({ recentPaths, activeTunnels, onStackStarted }: Stack
                         </Card>
                     ))}
 
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap gap-2">
                         <Input
                             placeholder="New tunnel key (e.g. api, webhooks, postgres)"
                             value={newKey}
                             onChange={(e) => setNewKey(e.target.value)}
-                            className="font-mono"
+                            className="min-w-[200px] flex-1 font-mono"
                         />
-                        <Button variant="outline" onClick={addTunnel}>
-                            <Plus className="size-3.5" /> Add Tunnel
+                        <Button variant="outline" size="default" onClick={addTunnel}>
+                            <Plus className="size-4" /> Add Tunnel
                         </Button>
                     </div>
                 </div>
 
-                {/* Live Two-Way TOML Preview */}
-                <div className="col-span-5">
-                    <Card className="sticky top-0">
-                        <CardHeader>
+                {/* Live Two-Way TOML CodeMirror Editor */}
+                <div className="min-w-0 xl:col-span-5">
+                    <Card className="xl:sticky xl:top-6">
+                        <CardHeader className="flex flex-wrap items-center justify-between gap-2">
                             <CardTitle className="font-mono">telpora.toml</CardTitle>
-                            <Button variant="outline" size="xs" onClick={() => void handleApplyRawToml()}>
+                            <Button
+                                variant="secondary"
+                                size="xs"
+                                disabled={busyAction === 'parse'}
+                                onClick={() => void handleApplyRawToml()}
+                            >
+                                {busyAction === 'parse' && <Loader2 className="size-3 animate-spin" />}
                                 Parse TOML → Visual
                             </Button>
                         </CardHeader>
                         <CardContent>
-                            <Textarea
-                                rows={24}
+                            <CodeEditor
                                 value={rawToml}
-                                onChange={(e) => setRawToml(e.target.value)}
-                                className="font-mono text-[11px] leading-relaxed"
+                                onChange={setRawToml}
+                                language="toml"
+                                minHeight="420px"
+                                maxHeight="68vh"
                             />
                         </CardContent>
                     </Card>
                 </div>
             </div>
+
+            <ConfirmDialog
+                open={confirmStopStack}
+                onOpenChange={setConfirmStopStack}
+                title="Stop running stack?"
+                description="All tunnels launched by this telpora.toml stack will disconnect immediately."
+                confirmLabel="Stop Stack"
+                busy={busyAction === 'stop'}
+                onConfirm={handleConfirmStopStack}
+            />
+
+            <ConfirmDialog
+                open={Boolean(confirmRemoveKey)}
+                onOpenChange={(open) => !open && setConfirmRemoveKey(null)}
+                title={`Remove [tunnels.${confirmRemoveKey ?? ''}] from stack?`}
+                description="This removes the tunnel block from the current stack configuration."
+                confirmLabel="Remove Tunnel"
+                onConfirm={confirmDeleteTunnel}
+            />
         </div>
     );
 }

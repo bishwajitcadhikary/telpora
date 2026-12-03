@@ -371,6 +371,18 @@ impl AppState {
             DaemonBackend::Remote(_) => None,
         }
     }
+
+    pub async fn daemon_health(
+        &self,
+    ) -> Result<(String, telpora_client::daemon::protocol::DaemonHealthResponse), String> {
+        match self.ensure_backend().await? {
+            DaemonBackend::Embedded(h) => Ok(("embedded".to_owned(), h.runtime.health())),
+            DaemonBackend::Remote(c) => {
+                let health = c.health().await?;
+                Ok(("remote".to_owned(), health))
+            }
+        }
+    }
 }
 
 impl Default for AppState {

@@ -230,6 +230,19 @@ export interface LoadedStack {
     raw_toml: string;
 }
 
+export interface SavedStaticFolder {
+    path: string;
+    name: string;
+    subdomain: string | null;
+    domain: string | null;
+    region: string | null;
+    spa: boolean;
+    dir_listing: boolean;
+    basic_auth: string | null;
+    email_auth: string[];
+    last_shared_at_ms: number;
+}
+
 export interface DesktopPreferences {
     auto_install_cli: boolean;
     launch_at_login: boolean;
@@ -237,8 +250,35 @@ export interface DesktopPreferences {
     notify_on_5xx: boolean;
     notify_on_disconnect: boolean;
     notify_on_inbox_replay: boolean;
+    os_notifications?: boolean;
     theme: 'system' | 'light' | 'dark';
     recent_stack_paths: string[];
+    recent_static_folders?: SavedStaticFolder[];
+}
+
+export interface DaemonRuntimeInfo {
+    connected: boolean;
+    mode: 'embedded' | 'remote' | 'offline' | string;
+    pid: number | null;
+    version: string | null;
+    uptime_secs: number;
+    active_tunnels: number;
+    total_tunnels: number;
+    inspector_url: string | null;
+    socket_path: string;
+    config_path: string;
+    log_path: string;
+}
+
+export interface AppNotificationPayload {
+    kind: 'breakpoint' | 'http_5xx' | 'disconnect' | 'inbox_replay' | string;
+    severity: 'info' | 'success' | 'warning' | 'error';
+    title: string;
+    body: string;
+    entry_id?: string | null;
+    pause_id?: string | null;
+    tunnel_name?: string | null;
+    subdomain?: string | null;
 }
 
 export interface DesktopSettingsResponse {

@@ -92,13 +92,57 @@ select[data-slot="native-select"]::picker-icon {
     display: none !important;
 }
 
-/* Calm hidden scrollbars (Openship style) */
-::-webkit-scrollbar {
-    display: none;
+/* High-contrast text selection across light and dark modes */
+::selection {
+    background-color: #18181b;
+    color: #ffffff;
 }
 
+.dark ::selection {
+    background-color: hsl(82 64% 72%);
+    color: #12180b;
+}
+
+/* Subtle, permanently visible thin scrollbars across WebKit, Chromium, and Firefox */
 * {
-    scrollbar-width: none;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(0, 0, 0, 0.24) transparent;
+}
+
+.dark * {
+    scrollbar-color: rgba(255, 255, 255, 0.24) transparent;
+}
+
+::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+}
+
+::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+    background-color: rgba(0, 0, 0, 0.22);
+    border: 2px solid transparent;
+    background-clip: content-box;
+    border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background-color: rgba(0, 0, 0, 0.42);
+}
+
+.dark ::-webkit-scrollbar-thumb {
+    background-color: rgba(255, 255, 255, 0.22);
+}
+
+.dark ::-webkit-scrollbar-thumb:hover {
+    background-color: rgba(255, 255, 255, 0.42);
+}
+
+::-webkit-scrollbar-corner {
+    background: transparent;
 }
 
 /* Nested cards gently step in contrast without heavy outlines */

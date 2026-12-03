@@ -1,6 +1,8 @@
 use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use tauri::State;
+use tauri::{AppHandle, Emitter, State};
+use telpora_client::config::SavedStaticFolder;
 use telpora_client::detect::services::{DiscoveredService, discover_local_services};
 use telpora_client::tunnel::manager::{
     ManagedTunnelSnapshot, StartHttpTunnelRequest, StartStaticFolderRequest, StartTcpTunnelRequest, render_qr_svg,
@@ -78,11 +80,44 @@ pub async fn tunnels_start_tcp(
 
 #[tauri::command]
 pub async fn tunnels_start_static_folder(
+    app: AppHandle,
     state: State<'_, AppState>,
     req: StartStaticFolderRequest,
 ) -> Result<ManagedTunnelSnapshot, String> {
     is_sensitive_static_path(&req.folder_path)?;
-    state.tunnels_start_static_folder(req).await
+    let remember = SavedStaticFolder {
+        path: req.folder_path.clone(),
+        name: req.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| {
+            PathBuf::from(&req.folder_path)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("static-site")
+                .to_owned()
+        }),
+        subdomain: req.subdomain.clone().filter(|s| !s.trim().is_empty()),
+        domain: req.domain.clone().filter(|s| !s.trim().is_empty()),
+        region: req.region.clone().filter(|s| !s.trim().is_empty()),
+        spa: req.spa,
+        dir_listing: req.dir_listing,
+        basic_auth: req.basic_auth.clone().filter(|s| !s.trim().is_empty()),
+        email_auth: req.email_auth.clone(),
+        last_shared_at_ms: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0),
+    };
+
+    let started = state.tunnels_start_static_folder(req).await?;
+
+    if let Ok(mut cfg) = state.load_config() {
+        cfg.desktop.upsert_static_folder(remember);
+        if cfg.save().is_ok() {
+            state.update_desktop_prefs(cfg.desktop.clone());
+            let _ = app.emit("settings://updated", ());
+        }
+    }
+
+    Ok(started)
 }
 
 #[tauri::command]

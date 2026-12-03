@@ -1,10 +1,12 @@
-import { Inbox, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { Inbox, Loader2, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { Badge } from '@telpora/ui/badge';
 import { Button } from '@telpora/ui/button';
-import { NativeSelect as Select } from '@telpora/ui/native-select';
 import { PageHeader } from '@telpora/ui/page-header';
+import { AppSelect } from '@/components/app-select';
+import { CodeEditor, detectCodeLanguage } from '@/components/code-editor';
+import { ConfirmDialog } from '@/components/confirm-dialog';
 import {
     cloudInboxDelete,
     cloudInboxGet,
@@ -49,6 +51,13 @@ interface SubdomainRow {
     webhook_inbox_enabled?: boolean;
 }
 
+const STATUS_OPTIONS = [
+    { value: '', label: 'All Status' },
+    { value: 'queued', label: 'Queued' },
+    { value: 'replayed', label: 'Replayed' },
+    { value: 'failed', label: 'Failed' },
+];
+
 export function InboxView() {
     const [deliveries, setDeliveries] = useState<InboxDeliveryRow[]>([]);
     const [subdomains, setSubdomains] = useState<SubdomainRow[]>([]);
@@ -57,8 +66,18 @@ export function InboxView() {
     const [selectedId, setSelectedId] = useState<string | null>(null);
     const [detail, setDetail] = useState<InboxDeliveryDetail | null>(null);
     const [loading, setLoading] = useState(false);
+    const [busyAction, setBusyAction] = useState<string | null>(null);
+    const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
     const [message, setMessage] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
+
+    const subdomainOptions = useMemo(
+        () => [
+            { value: '', label: 'All Subdomains' },
+            ...subdomains.map((s) => ({ value: String(s.id), label: s.subdomain })),
+        ],
+        [subdomains],
+    );
 
     const refresh = useCallback(async () => {
         setLoading(true);
@@ -84,23 +103,30 @@ export function InboxView() {
     async function selectDelivery(id: string) {
         setSelectedId(id);
         setError(null);
+        setBusyAction(`load-${id}`);
         try {
             const res = await cloudInboxGet(id);
             const unwrapped = (res.delivery ?? res) as InboxDeliveryDetail;
             setDetail(unwrapped);
         } catch (err) {
             setError(String(err));
+        } finally {
+            setBusyAction(null);
         }
     }
 
     async function handleReplayOne(id: string) {
         setMessage(null);
+        setError(null);
+        setBusyAction('replay-one');
         try {
             await cloudInboxReplay(id);
             setMessage('Replayed delivery through live tunnel.');
             await refresh();
         } catch (err) {
             setError(String(err));
+        } finally {
+            setBusyAction(null);
         }
     }
 
@@ -108,48 +134,64 @@ export function InboxView() {
         const subId = subdomainFilter ? Number(subdomainFilter) : subdomains[0]?.id;
         if (!subId) return;
         setMessage(null);
+        setError(null);
+        setBusyAction('replay-all');
         try {
             const res = await cloudInboxReplayAll(subId);
             setMessage(`Replay All finished: ${JSON.stringify(res.summary ?? res)}`);
             await refresh();
         } catch (err) {
             setError(String(err));
+        } finally {
+            setBusyAction(null);
         }
     }
 
-    async function handleDelete(id: string) {
-        await cloudInboxDelete(id);
-        if (selectedId === id) {
-            setSelectedId(null);
-            setDetail(null);
+    async function handleConfirmDelete() {
+        if (!confirmDeleteId) return;
+        setBusyAction('delete');
+        try {
+            await cloudInboxDelete(confirmDeleteId);
+            if (selectedId === confirmDeleteId) {
+                setSelectedId(null);
+                setDetail(null);
+            }
+            setConfirmDeleteId(null);
+            await refresh();
+        } catch (err) {
+            setError(String(err));
+        } finally {
+            setBusyAction(null);
         }
-        await refresh();
     }
+
+    const detailContentType =
+        detail?.headers?.find(([k]) => k.toLowerCase() === 'content-type')?.[1] ?? '';
 
     return (
-        <div className="flex h-[calc(100dvh-100px)] flex-col gap-4">
+        <div className="flex h-[calc(100dvh-100px)] min-h-[480px] flex-col gap-4">
             <PageHeader
                 className="mb-0"
                 title="Inbox"
                 description="Webhooks captured by Telpora Edge while your machine was asleep or offline."
                 actions={
                     <>
-                        <Select value={subdomainFilter} onChange={(e) => setSubdomainFilter(e.target.value)}>
-                            <option value="">All Subdomains</option>
-                            {subdomains.map((s) => (
-                                <option key={s.id} value={String(s.id)}>
-                                    {s.subdomain}
-                                </option>
-                            ))}
-                        </Select>
-                        <Select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
-                            <option value="">All Status</option>
-                            <option value="queued">Queued</option>
-                            <option value="replayed">Replayed</option>
-                            <option value="failed">Failed</option>
-                        </Select>
+                        <AppSelect
+                            value={subdomainFilter}
+                            onValueChange={setSubdomainFilter}
+                            options={subdomainOptions}
+                            className="w-40"
+                            aria-label="Filter by subdomain"
+                        />
+                        <AppSelect
+                            value={statusFilter}
+                            onValueChange={setStatusFilter}
+                            options={STATUS_OPTIONS}
+                            className="w-32"
+                            aria-label="Filter by status"
+                        />
                         <Button
-                            variant="ghost"
+                            variant="outline"
                             size="icon"
                             aria-label="Refresh Inbox"
                             onClick={() => void refresh()}
@@ -157,8 +199,17 @@ export function InboxView() {
                         >
                             <RefreshCw className={`size-4 ${loading ? 'animate-spin' : ''}`} />
                         </Button>
-                        <Button onClick={() => void handleReplayAll()} disabled={subdomains.length === 0}>
-                            <RotateCcw className="size-4" /> Replay All
+                        <Button
+                            size="default"
+                            onClick={() => void handleReplayAll()}
+                            disabled={subdomains.length === 0 || busyAction === 'replay-all'}
+                        >
+                            {busyAction === 'replay-all' ? (
+                                <Loader2 className="size-4 animate-spin" />
+                            ) : (
+                                <RotateCcw className="size-4" />
+                            )}
+                            Replay All
                         </Button>
                     </>
                 }
@@ -168,11 +219,13 @@ export function InboxView() {
                 <div className="rounded-2xl bg-success/10 px-4 py-2.5 text-xs font-medium text-success">{message}</div>
             )}
             {error && (
-                <div className="rounded-2xl bg-destructive/12 px-4 py-2.5 text-xs font-medium text-destructive">{error}</div>
+                <div className="rounded-2xl bg-destructive/12 px-4 py-2.5 text-xs font-medium text-destructive">
+                    {error}
+                </div>
             )}
 
-            <div className="grid min-h-0 flex-1 grid-cols-12 gap-4">
-                <div className="col-span-5 flex min-h-0 flex-col overflow-hidden rounded-2xl bg-card">
+            <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-12">
+                <div className="flex min-h-[200px] min-w-0 flex-col overflow-hidden rounded-2xl bg-card lg:col-span-5 lg:min-h-0">
                     <div className="border-b border-border/50 px-4 py-3 text-xs font-medium text-muted-foreground">
                         Captured Deliveries ({deliveries.length})
                     </div>
@@ -194,17 +247,18 @@ export function InboxView() {
                                     type="button"
                                     onClick={() => void selectDelivery(d.id)}
                                     className={`flex w-full cursor-pointer items-center justify-between gap-2 px-4 py-3 text-left transition-colors ${
-                                        selectedId === d.id ? 'bg-foreground/[0.07]' : 'hover:bg-foreground/[0.03]'
+                                        selectedId === d.id ? 'bg-foreground/[0.08]' : 'hover:bg-foreground/[0.03]'
                                     }`}
                                 >
                                     <div className="min-w-0">
                                         <div className="flex items-center gap-1.5 font-mono text-xs">
-                                            <span className="font-semibold text-foreground">{d.method}</span>
+                                            <span className="shrink-0 font-semibold text-foreground">{d.method}</span>
                                             <span className="truncate text-foreground/85">{d.path}</span>
                                         </div>
-                                        <p className="mt-0.5 font-mono text-[11px] text-muted-foreground tabular-nums">
+                                        <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground tabular-nums">
                                             {d.body_size} B
-                                            {d.last_response_status != null ? ` · HTTP ${d.last_response_status}` : ''} · {d.received_at}
+                                            {d.last_response_status != null ? ` · HTTP ${d.last_response_status}` : ''} ·{' '}
+                                            {d.received_at}
                                         </p>
                                     </div>
                                     <Badge
@@ -215,6 +269,7 @@ export function InboxView() {
                                                   ? 'destructive'
                                                   : 'warning'
                                         }
+                                        className="shrink-0"
                                     >
                                         {d.status}
                                     </Badge>
@@ -224,59 +279,91 @@ export function InboxView() {
                     </div>
                 </div>
 
-                <div className="col-span-7 flex min-h-0 flex-col overflow-hidden rounded-2xl bg-card">
+                <div className="flex min-h-[260px] min-w-0 flex-col overflow-hidden rounded-2xl bg-card lg:col-span-7 lg:min-h-0">
                     {!detail ? (
                         <div className="flex flex-1 flex-col items-center justify-center px-8 text-center">
                             <p className="text-sm font-medium text-foreground">Select a delivery</p>
                             <p className="mt-1 max-w-sm text-xs text-muted-foreground">
-                                Inspect captured headers, raw payload, and replay directly into your local service.
+                                Inspect captured headers, syntax-highlighted payload, and replay directly into your local
+                                service.
                             </p>
                         </div>
                     ) : (
                         <>
-                            <div className="flex items-center justify-between border-b border-border px-4 py-2.5">
-                                <span className="font-mono text-xs font-semibold">Delivery {selectedId}</span>
-                                <div className="flex items-center gap-1.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 px-4 py-2.5">
+                                <span className="truncate font-mono text-xs font-semibold">
+                                    Delivery {selectedId}
+                                </span>
+                                <div className="flex shrink-0 items-center gap-1.5">
                                     {selectedId && (
                                         <>
-                                            <Button variant="default" size="xs" onClick={() => void handleReplayOne(selectedId)}>
-                                                <RotateCcw className="size-3" /> Replay Now
+                                            <Button
+                                                variant="default"
+                                                size="xs"
+                                                disabled={busyAction !== null}
+                                                onClick={() => void handleReplayOne(selectedId)}
+                                            >
+                                                {busyAction === 'replay-one' ? (
+                                                    <Loader2 className="size-3 animate-spin" />
+                                                ) : (
+                                                    <RotateCcw className="size-3" />
+                                                )}
+                                                Replay Now
                                             </Button>
-                                            <Button variant="destructive" size="xs" onClick={() => void handleDelete(selectedId)}>
+                                            <Button
+                                                variant="destructive"
+                                                size="xs"
+                                                disabled={busyAction !== null}
+                                                onClick={() => setConfirmDeleteId(selectedId)}
+                                            >
                                                 <Trash2 className="size-3" /> Delete
                                             </Button>
                                         </>
                                     )}
                                 </div>
                             </div>
-                            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+                            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
                                 <div>
-                                    <h4 className="mb-1 text-[11px] font-semibold text-muted-foreground uppercase">
+                                    <h4 className="mb-1.5 text-[11px] font-semibold text-muted-foreground uppercase">
                                         Payload {detail.body_utf8 == null && detail.body_base64 ? '(Base64 binary)' : ''}
                                     </h4>
-                                    <pre className="selectable rounded-md border border-border bg-muted/40 p-3 font-mono text-[11px] whitespace-pre-wrap break-all">
-                                        {detail.body_utf8 ?? (detail.body_base64 ? detail.body_base64 : '(empty)')}
-                                    </pre>
+                                    <CodeEditor
+                                        value={detail.body_utf8 ?? (detail.body_base64 ? detail.body_base64 : '')}
+                                        language={detectCodeLanguage(detailContentType, detail.body_utf8)}
+                                        readOnly
+                                        minHeight="120px"
+                                        maxHeight="320px"
+                                        placeholder="(empty payload)"
+                                    />
                                 </div>
                                 {Array.isArray(detail.headers) && detail.headers.length > 0 && (
                                     <div>
-                                        <h4 className="mb-1 text-[11px] font-semibold text-muted-foreground uppercase">
+                                        <h4 className="mb-1.5 text-[11px] font-semibold text-muted-foreground uppercase">
                                             Headers ({detail.headers.length})
                                         </h4>
-                                        <div className="divide-y divide-border rounded-md border border-border">
+                                        <div className="divide-y divide-border/60 rounded-xl border border-border/70">
                                             {detail.headers.map(([hk, hv], i) => (
-                                                <div key={`${hk}-${i}`} className="grid grid-cols-12 gap-2 px-2.5 py-1.5 font-mono text-[11px]">
-                                                    <span className="col-span-4 truncate font-semibold text-muted-foreground">{hk}</span>
-                                                    <span className="selectable col-span-8 break-all text-foreground">{hv}</span>
+                                                <div
+                                                    key={`${hk}-${i}`}
+                                                    className="grid grid-cols-12 gap-2 px-3 py-1.5 font-mono text-[11px]"
+                                                >
+                                                    <span className="col-span-4 truncate font-semibold text-muted-foreground">
+                                                        {hk}
+                                                    </span>
+                                                    <span className="selectable col-span-8 break-all text-foreground">
+                                                        {hv}
+                                                    </span>
                                                 </div>
                                             ))}
                                         </div>
                                     </div>
                                 )}
                                 <div>
-                                    <h4 className="mb-1 text-[11px] font-semibold text-muted-foreground uppercase">Delivery Metadata</h4>
-                                    <pre className="selectable rounded-md border border-border bg-muted/40 p-3 font-mono text-[11px] whitespace-pre-wrap break-all">
-                                        {JSON.stringify(
+                                    <h4 className="mb-1.5 text-[11px] font-semibold text-muted-foreground uppercase">
+                                        Delivery Metadata
+                                    </h4>
+                                    <CodeEditor
+                                        value={JSON.stringify(
                                             {
                                                 id: detail.id,
                                                 subdomain: detail.subdomain,
@@ -293,13 +380,27 @@ export function InboxView() {
                                             null,
                                             2,
                                         )}
-                                    </pre>
+                                        language="json"
+                                        readOnly
+                                        minHeight="140px"
+                                        maxHeight="260px"
+                                    />
                                 </div>
                             </div>
                         </>
                     )}
                 </div>
             </div>
+
+            <ConfirmDialog
+                open={Boolean(confirmDeleteId)}
+                onOpenChange={(open) => !open && setConfirmDeleteId(null)}
+                title="Delete captured webhook delivery?"
+                description="This removes the stored webhook payload from your Cloud Inbox permanently."
+                confirmLabel="Delete Delivery"
+                busy={busyAction === 'delete'}
+                onConfirm={handleConfirmDelete}
+            />
         </div>
     );
 }

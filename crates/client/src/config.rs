@@ -6,6 +6,29 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedStaticFolder {
+    pub path: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub subdomain: Option<String>,
+    #[serde(default)]
+    pub domain: Option<String>,
+    #[serde(default)]
+    pub region: Option<String>,
+    #[serde(default = "default_true")]
+    pub spa: bool,
+    #[serde(default)]
+    pub dir_listing: bool,
+    #[serde(default)]
+    pub basic_auth: Option<String>,
+    #[serde(default)]
+    pub email_auth: Vec<String>,
+    #[serde(default)]
+    pub last_shared_at_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DesktopPreferences {
     #[serde(default = "default_true")]
     pub auto_install_cli: bool,
@@ -19,10 +42,22 @@ pub struct DesktopPreferences {
     pub notify_on_disconnect: bool,
     #[serde(default = "default_true")]
     pub notify_on_inbox_replay: bool,
+    #[serde(default = "default_true")]
+    pub os_notifications: bool,
     #[serde(default = "default_theme")]
     pub theme: String,
     #[serde(default)]
     pub recent_stack_paths: Vec<String>,
+    #[serde(default)]
+    pub recent_static_folders: Vec<SavedStaticFolder>,
+}
+
+impl DesktopPreferences {
+    pub fn upsert_static_folder(&mut self, folder: SavedStaticFolder) {
+        self.recent_static_folders.retain(|item| item.path != folder.path);
+        self.recent_static_folders.insert(0, folder);
+        self.recent_static_folders.truncate(16);
+    }
 }
 
 fn default_true() -> bool {
@@ -42,8 +77,10 @@ impl Default for DesktopPreferences {
             notify_on_5xx: true,
             notify_on_disconnect: true,
             notify_on_inbox_replay: true,
+            os_notifications: true,
             theme: default_theme(),
             recent_stack_paths: Vec::new(),
+            recent_static_folders: Vec::new(),
         }
     }
 }

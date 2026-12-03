@@ -42,6 +42,63 @@ pub struct UpdateCheckResult {
     pub update_available: bool,
 }
 
+#[derive(Debug, Serialize)]
+pub struct DaemonRuntimeInfo {
+    pub connected: bool,
+    pub mode: String,
+    pub pid: Option<u32>,
+    pub version: Option<String>,
+    pub uptime_secs: u64,
+    pub active_tunnels: usize,
+    pub total_tunnels: usize,
+    pub inspector_url: Option<String>,
+    pub socket_path: String,
+    pub config_path: String,
+    pub log_path: String,
+}
+
+#[tauri::command]
+pub async fn daemon_info(state: State<'_, AppState>) -> Result<DaemonRuntimeInfo, String> {
+    let socket_path = telpora_client::daemon::socket_path()
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
+    let config_path = GlobalConfig::default_path()
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
+    let default_log = telpora_client::daemon::log_file_path()
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
+
+    match state.daemon_health().await {
+        Ok((mode, health)) => Ok(DaemonRuntimeInfo {
+            connected: health.ok,
+            mode,
+            pid: Some(health.pid),
+            version: Some(health.version),
+            uptime_secs: health.uptime_secs,
+            active_tunnels: health.active_tunnels,
+            total_tunnels: health.total_tunnels,
+            inspector_url: health.inspector_url,
+            socket_path,
+            config_path,
+            log_path: health.log_path,
+        }),
+        Err(_) => Ok(DaemonRuntimeInfo {
+            connected: false,
+            mode: "offline".to_owned(),
+            pid: None,
+            version: None,
+            uptime_secs: 0,
+            active_tunnels: 0,
+            total_tunnels: 0,
+            inspector_url: None,
+            socket_path,
+            config_path,
+            log_path: default_log,
+        }),
+    }
+}
+
 #[tauri::command]
 pub async fn settings_get(app: AppHandle, state: State<'_, AppState>) -> Result<DesktopSettingsResponse, String> {
     let mut cfg = state.load_config()?;

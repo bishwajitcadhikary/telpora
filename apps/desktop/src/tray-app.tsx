@@ -44,6 +44,7 @@ export function TrayApp() {
     const [qrUrl, setQrUrl] = useState<string | null>(null);
     const [draggingFolder, setDraggingFolder] = useState(false);
     const [busyId, setBusyId] = useState<string | null>(null);
+    const [sharingFolder, setSharingFolder] = useState(false);
     const [statusNote, setStatusNote] = useState<string | null>(null);
 
     const refresh = useCallback(async () => {
@@ -124,13 +125,17 @@ export function TrayApp() {
     }, [refresh]);
 
     async function handleShareStaticFolder(folderPath: string) {
-        setStatusNote(`Sharing ${folderPath.split('/').pop()}…`);
+        setSharingFolder(true);
+        setStatusNote(`Sharing ${folderPath.split(/[/\\]/).pop()}…`);
         try {
             const started = await tunnelsStartStaticFolder({ folder_path: folderPath, spa: true });
             setTunnels((prev) => [...prev.filter((t) => t.id !== started.id), started]);
-            setStatusNote(null);
+            setStatusNote(`Shared ${started.name}`);
+            window.setTimeout(() => setStatusNote(null), 2200);
         } catch (err) {
             setStatusNote(String(err));
+        } finally {
+            setSharingFolder(false);
         }
     }
 
@@ -323,15 +328,22 @@ export function TrayApp() {
                 {/* Drag-and-Drop Static Folder Strip */}
                 <button
                     type="button"
+                    disabled={sharingFolder}
                     onClick={() => void handlePickFolder()}
-                    className={`flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl px-3.5 py-3 text-xs transition-colors ${
+                    className={`flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl px-3.5 py-3 text-xs transition-colors disabled:opacity-60 ${
                         draggingFolder
                             ? 'bg-success/15 text-foreground ring-1 ring-success-solid'
                             : 'bg-card text-muted-foreground hover:text-foreground'
                     }`}
                 >
                     <FolderUp className="size-4 text-success" />
-                    <span>{draggingFolder ? 'Release to publish folder live' : 'Drop or pick a static folder'}</span>
+                    <span>
+                        {sharingFolder
+                            ? 'Publishing static folder…'
+                            : draggingFolder
+                              ? 'Release to publish folder live'
+                              : 'Drop or pick a static folder'}
+                    </span>
                 </button>
             </div>
 
