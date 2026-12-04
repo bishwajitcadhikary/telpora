@@ -560,4 +560,4 @@ jobs:
             exit 0
           fi
           git commit -m "chore(homebrew): update telpora to ${GITHUB_REF_NAME}"
-          git push
+          git push -u origin HEAD
