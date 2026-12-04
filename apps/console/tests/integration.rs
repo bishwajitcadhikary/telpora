@@ -16,6 +16,8 @@ mod desktop_api;
 mod device_flow;
 #[path = "suite/edge_security.rs"]
 mod edge_security;
+#[path = "suite/marketing.rs"]
+mod marketing;
 #[path = "suite/quotas_and_subdomains.rs"]
 mod quotas_and_subdomains;
 #[path = "suite/regions_and_release.rs"]

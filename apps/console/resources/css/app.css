@@ -7,3 +7,282 @@
 @source not '../../src';
 @source not '../../storage';
 @source not '../../target';
+
+:root {
+    --m-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+    --m-ease-enter: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes telpora-marquee {
+    from {
+        transform: translate3d(0, 0, 0);
+    }
+    to {
+        transform: translate3d(-50%, 0, 0);
+    }
+}
+
+@keyframes telpora-beam {
+    0% {
+        stroke-dashoffset: 240;
+        opacity: 0;
+    }
+    12% {
+        opacity: 1;
+    }
+    88% {
+        opacity: 1;
+    }
+    100% {
+        stroke-dashoffset: -240;
+        opacity: 0;
+    }
+}
+
+@keyframes telpora-pulse-ring {
+    0% {
+        transform: scale(0.95);
+        opacity: 0.7;
+    }
+    70% {
+        transform: scale(1.65);
+        opacity: 0;
+    }
+    100% {
+        transform: scale(1.65);
+        opacity: 0;
+    }
+}
+
+.telpora-marquee-mask {
+    mask-image: linear-gradient(to right, transparent 0%, black 10%, black 90%, transparent 100%);
+    -webkit-mask-image: linear-gradient(to right, transparent 0%, black 10%, black 90%, transparent 100%);
+}
+
+.telpora-marquee-track {
+    display: flex;
+    width: max-content;
+    animation: telpora-marquee 34s linear infinite;
+    will-change: transform;
+}
+
+.telpora-marquee-track:hover {
+    animation-play-state: paused;
+}
+
+.telpora-beam-path {
+    stroke-dasharray: 44 220;
+    stroke-dashoffset: 240;
+    animation: telpora-beam 3.2s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
+.telpora-beam-paused .telpora-beam-path {
+    animation-play-state: paused;
+    stroke-dashoffset: 40;
+    opacity: 0.85;
+}
+
+.telpora-live-ring {
+    animation: telpora-pulse-ring 2.4s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
+}
+
+/* Tactile hover lift for linked cards & buttons (fine pointers only) */
+@media (hover: hover) and (pointer: fine) {
+    .m-card-lift {
+        transition:
+            transform 180ms var(--m-ease),
+            border-color 180ms var(--m-ease),
+            box-shadow 180ms var(--m-ease);
+    }
+    .m-card-lift:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 12px 28px -12px rgba(0, 0, 0, 0.12);
+    }
+    .dark .m-card-lift:hover {
+        box-shadow: 0 14px 32px -12px rgba(0, 0, 0, 0.55);
+    }
+
+    [data-slot='button']:not(:disabled) {
+        transition:
+            transform 150ms var(--m-ease),
+            background-color 150ms var(--m-ease),
+            border-color 150ms var(--m-ease),
+            color 150ms var(--m-ease),
+            box-shadow 150ms var(--m-ease),
+            filter 150ms var(--m-ease);
+    }
+    [data-slot='button']:not(:disabled):hover {
+        transform: translateY(-1px);
+    }
+    [data-slot='button']:not(:disabled):active {
+        transform: translateY(1px) scale(0.985);
+        transition-duration: 90ms;
+    }
+}
+
+/* Subtle architectural ambient wash behind hero (Telpora brand lime only, never violet) */
+.telpora-hero-ambient {
+    background:
+        radial-gradient(
+            60% 48% at 50% 18%,
+            rgba(196, 229, 138, 0.24) 0%,
+            rgba(196, 229, 138, 0.06) 45%,
+            transparent 75%
+        ),
+        radial-gradient(35% 30% at 22% 32%, rgba(16, 185, 129, 0.07) 0%, transparent 70%);
+}
+
+.dark .telpora-hero-ambient {
+    background:
+        radial-gradient(
+            58% 45% at 50% 14%,
+            rgba(196, 229, 138, 0.13) 0%,
+            rgba(196, 229, 138, 0.03) 48%,
+            transparent 75%
+        ),
+        radial-gradient(32% 28% at 78% 28%, rgba(16, 185, 129, 0.06) 0%, transparent 70%);
+}
+
+@keyframes telpora-blink {
+    0%,
+    48% {
+        opacity: 1;
+    }
+    50%,
+    100% {
+        opacity: 0;
+    }
+}
+
+.telpora-cursor {
+    display: inline-block;
+    width: 0.52em;
+    height: 1.05em;
+    vertical-align: -0.15em;
+    background-color: #c4e58a;
+    animation: telpora-blink 1.05s steps(1, end) infinite;
+}
+
+/* 60fps pointer-tracking spotlight surface sheen + 1px hairline border glow (zero re-renders) */
+.telpora-spotlight-card {
+    isolation: isolate;
+}
+
+.telpora-spotlight-card::before,
+.telpora-spotlight-card::after {
+    content: '';
+    pointer-events: none;
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    opacity: 0;
+    transition: opacity 240ms var(--m-ease);
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .telpora-spotlight-card:hover::before,
+    .telpora-spotlight-card:hover::after {
+        opacity: 1;
+    }
+}
+
+/* Obsidian dark surface cards (e.g. Living Bento Grid) */
+.telpora-spotlight-card[data-spotlight-tone='obsidian']::before {
+    z-index: 0;
+    background: radial-gradient(
+        460px circle at var(--mx, -999px) var(--my, -999px),
+        rgba(196, 229, 138, 0.085),
+        rgba(196, 229, 138, 0.02) 45%,
+        transparent 72%
+    );
+}
+
+.telpora-spotlight-card[data-spotlight-tone='obsidian']::after {
+    z-index: 2;
+    padding: 1px;
+    background: radial-gradient(
+        340px circle at var(--mx, -999px) var(--my, -999px),
+        rgba(196, 229, 138, 0.68),
+        rgba(255, 255, 255, 0.12) 45%,
+        transparent 70%
+    );
+    -webkit-mask:
+        linear-gradient(#000 0 0) content-box,
+        linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask:
+        linear-gradient(#000 0 0) content-box,
+        linear-gradient(#000 0 0);
+    mask-composite: exclude;
+}
+
+/* Adaptive light/dark editorial surface cards */
+.telpora-spotlight-card[data-spotlight-tone='surface']::before {
+    z-index: 0;
+    background: radial-gradient(
+        380px circle at var(--mx, -999px) var(--my, -999px),
+        rgba(196, 229, 138, 0.16),
+        rgba(196, 229, 138, 0.04) 45%,
+        transparent 70%
+    );
+}
+
+.dark .telpora-spotlight-card[data-spotlight-tone='surface']::before {
+    background: radial-gradient(
+        380px circle at var(--mx, -999px) var(--my, -999px),
+        rgba(196, 229, 138, 0.08),
+        rgba(196, 229, 138, 0.015) 45%,
+        transparent 70%
+    );
+}
+
+.telpora-spotlight-card[data-spotlight-tone='surface']::after {
+    z-index: 2;
+    padding: 1px;
+    background: radial-gradient(
+        280px circle at var(--mx, -999px) var(--my, -999px),
+        rgba(74, 124, 34, 0.48),
+        rgba(196, 229, 138, 0.25) 45%,
+        transparent 70%
+    );
+    -webkit-mask:
+        linear-gradient(#000 0 0) content-box,
+        linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask:
+        linear-gradient(#000 0 0) content-box,
+        linear-gradient(#000 0 0);
+    mask-composite: exclude;
+}
+
+.dark .telpora-spotlight-card[data-spotlight-tone='surface']::after {
+    background: radial-gradient(
+        280px circle at var(--mx, -999px) var(--my, -999px),
+        rgba(196, 229, 138, 0.56),
+        rgba(255, 255, 255, 0.1) 45%,
+        transparent 70%
+    );
+}
+
+.telpora-spotlight-card > * {
+    position: relative;
+    z-index: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .telpora-marquee-track,
+    .telpora-beam-path,
+    .telpora-live-ring,
+    .telpora-cursor {
+        animation: none !important;
+    }
+    .telpora-spotlight-card::before,
+    .telpora-spotlight-card::after {
+        display: none !important;
+    }
+    .m-card-lift,
+    [data-slot='button'] {
+        transition: none !important;
+        transform: none !important;
+    }
+}

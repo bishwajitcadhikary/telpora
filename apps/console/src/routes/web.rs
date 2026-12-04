@@ -4,13 +4,38 @@ use laravel::prelude::*;
 
 use crate::http::handlers::{
     admin, agent_discovery, alert_channels, api_tokens, auth, custom_domain_verifications, custom_domains, dashboard,
-    device_authorizations, health, reserved_subdomains, reserved_tcp_ports, security_settings, teams, tunnels,
-    webhook_inbox, welcome,
+    device_authorizations, health, marketing, reserved_subdomains, reserved_tcp_ports, security_settings, teams,
+    tunnels, webhook_inbox, welcome,
 };
 use crate::http::middleware::RequireAdmin;
 
 pub fn routes(route: &mut Router) {
     route.get("/", welcome::show);
+    route.get("/features", marketing::features);
+    route.get("/download", marketing::download);
+    route.get("/pricing", marketing::pricing);
+    route.get("/compare", marketing::compare_index);
+    route.get("/compare/{slug}", marketing::compare_show);
+    route.get("/use-cases", marketing::use_cases_index);
+    route.get("/use-cases/{slug}", marketing::use_cases_show);
+    route.get("/security", marketing::security);
+    route.get("/status", marketing::status);
+    route.get("/blog", marketing::blog_index);
+    route.get("/blog/{slug}", marketing::blog_show);
+    route.get("/changelog", marketing::changelog);
+    route.get("/support", marketing::support);
+    route
+        .post("/support/contact", marketing::submit_support)
+        .middleware(Throttle::per_minute(5).bucket("support-contact"));
+    route.get("/docs", marketing::docs_index);
+    route.get("/docs/{section}/{slug}", marketing::docs_show);
+    route.get("/about", marketing::about);
+    route.get("/privacy", marketing::privacy);
+    route.get("/terms", marketing::terms);
+    route.get("/license", marketing::license);
+    route.get("/sitemap.xml", marketing::sitemap_xml);
+    route.get("/robots.txt", marketing::robots_txt);
+
     route.get("/readyz", health::readyz);
     route.get("/metrics", health::metrics);
     route.get("/llms.txt", agent_discovery::llms_txt);

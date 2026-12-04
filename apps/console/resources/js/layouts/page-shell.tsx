@@ -2,8 +2,9 @@ import { Link, usePage } from '@inertiajs/react';
 import { AppShell, type AppShellNavSection } from '@telpora/ui/app-shell';
 import { PageHeader } from '@telpora/ui/page-header';
 import type { LucideIcon } from 'lucide-react';
-import { type ReactNode, useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
 
+import { useTheme } from '@/lib/theme';
 import type { SharedPageProps } from '@/types/models';
 
 export interface NavItem {
@@ -49,20 +50,7 @@ export function PageShell({
 }: PageShellProps) {
     const page = usePage<SharedPageProps>();
     const { status } = page.props;
-
-    const [isDark, setIsDark] = useState(() =>
-        typeof document !== 'undefined' ? document.documentElement.classList.contains('dark') : false,
-    );
-
-    useEffect(() => {
-        if (typeof document === 'undefined') return;
-        document.documentElement.classList.toggle('dark', isDark);
-        try {
-            localStorage.setItem('telpora-theme', isDark ? 'dark' : 'light');
-        } catch {
-            // Ignore storage restrictions
-        }
-    }, [isDark]);
+    const { isDark, toggleLightDark } = useTheme();
 
     const sections: AppShellNavSection[] = navGroups.map((group) => ({
         title: group.label,
@@ -92,7 +80,7 @@ export function PageShell({
             accountSection={sidebarFooter}
             topBanner={topBanner}
             isDark={isDark}
-            onToggleTheme={() => setIsDark((prev) => !prev)}
+            onToggleTheme={toggleLightDark}
             contentClassName={maxWidthClassName}
         >
             {mainBanner && <div className="mb-5">{mainBanner}</div>}

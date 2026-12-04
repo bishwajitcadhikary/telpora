@@ -6,6 +6,21 @@ const LLMS_TXT: &str = r#"# Telpora
 
 > Multiplexed Rust tunneling platform for local HTTP, WebSockets, SSE, Static Folders, Raw TCP, and MCP servers with per-tunnel traffic inspection, live breakpoints, local mocks, and offline webhook inbox.
 
+## Documentation & Website
+- Website: `/`
+- Product Overview: `/features`
+- Download (macOS, Windows, Linux, Homebrew): `/download`
+- Plans & Quotas: `/pricing`
+- Comparisons (ngrok, Cloudflare Tunnel, Expose, Tailscale Funnel): `/compare`
+- Documentation Hub: `/docs`
+- Quickstart: `/docs/getting-started/quickstart`
+- CLI Reference: `/docs/reference/cli`
+- REST API Reference: `/docs/reference/api`
+- MCP & AI Agent Guide: `/docs/ai/mcp-server`
+- Self-Hosting Deployment Guide: `/docs/self-hosting/deployment`
+- Security & Edge Policy Pipeline: `/security`
+- Live System & Edge Status: `/status`
+
 ## AI & MCP Integration
 - Local MCP Server (stdio or Streamable HTTP): `telpora mcp` (`--read-only`, `--http 127.0.0.1:4041`)
 - Expose Local Stdio MCP Server over HTTPS: `telpora mcp-expose --bearer <secret> -- <command> [args...]`
@@ -56,6 +71,10 @@ pub async fn agent_card() -> Response {
                 "scopes": ["tunnel:http", "tunnel:tcp", "inbox:read", "inbox:replay", "mcp:read", "mcp:write"]
             },
             "documentation": {
+                "docs_url": "/docs",
+                "cli_reference": "/docs/reference/cli",
+                "api_reference": "/docs/reference/api",
+                "mcp_guide": "/docs/ai/mcp-server",
                 "llms_txt": "/llms.txt",
                 "llms_full_txt": "/llms-full.txt"
             }

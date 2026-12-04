@@ -3,12 +3,13 @@
     <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
+        <link rel="icon" href="/favicon.ico" sizes="any">
         <script>
             (function () {
                 try {
                     const stored = localStorage.getItem('telpora-theme');
                     const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-                    if (stored === 'dark' || (!stored && prefersDark)) {
+                    if (stored === 'dark' || ((!stored || stored === 'system') && prefersDark)) {
                         document.documentElement.classList.add('dark');
                     }
                 } catch {}

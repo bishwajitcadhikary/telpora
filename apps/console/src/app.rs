@@ -1,3 +1,4 @@
+use laravel::config::mail::MailerConfig;
 use laravel::foundation::ApplicationBuilder;
 use laravel::{Application, inertia, model};
 
@@ -57,6 +58,10 @@ pub fn configure() -> ApplicationBuilder {
         .with_config(|config, env| {
             config.set(crate::config::Telpora::from_env(env));
             config.set(crate::config::OAuthConfig::from_env(env));
+            config.mail.add_mailer("smtp", MailerConfig::custom("smtp"));
+        })
+        .with_services(|app| {
+            app.mail().extend("smtp", crate::mail::smtp_transport::factory);
         })
         .with_migrations(laravel::db::migrations!("database/migrations"))
         .with_schema(laravel::db::schema!("database/schema"))

@@ -50,12 +50,12 @@ async fn scan_edge_node_keys(conn: &mut redis::aio::MultiplexedConnection) -> Ve
     keys
 }
 
-pub async fn index() -> laravel::Result<Json<RegionsResponse>> {
+pub async fn current_regions() -> RegionsResponse {
     if let Ok(guard) = REGIONS_CACHE.lock()
         && let Some((ts, cached)) = guard.as_ref()
         && ts.elapsed() < REGIONS_CACHE_TTL
     {
-        return Ok(Json(cached.clone()));
+        return cached.clone();
     }
 
     let telpora = Telpora::current();
@@ -147,5 +147,9 @@ pub async fn index() -> laravel::Result<Json<RegionsResponse>> {
     if let Ok(mut guard) = REGIONS_CACHE.lock() {
         *guard = Some((Instant::now(), response.clone()));
     }
-    Ok(Json(response))
+    response
+}
+
+pub async fn index() -> laravel::Result<Json<RegionsResponse>> {
+    Ok(Json(current_regions().await))
 }

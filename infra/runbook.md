@@ -23,16 +23,28 @@ Ideal for SaaS deployments (`infra/docker/docker-compose.prod.yml`):
   - `REDIS_URL=redis://...` (shared Redis for `telpora:edge:node:*`, atomic route locks `telpora:route:http:{host}`, atomic rate-limit Lua scripts, and `telpora:cmd:edge:*` Pub/Sub)
   - `LOG_FORMAT=json` for structured JSON log ingestion.
 
-## 2. Transactional Email Configuration (Resend or AWS SES)
-`telpora-console` ships with both `resend` and `ses` mailers compiled in. Configure either in `.env`:
-- **Option A — Resend:**
+## 2. Transactional Email Configuration (SMTP, Resend, or AWS SES)
+`telpora-console` ships with `smtp` (via `lettre` + `rustls`), `resend`, and `ses` mailers compiled in. Configure any one in `.env`:
+- **Option A — Standard SMTP (`MAIL_MAILER=smtp`):**
+  ```env
+  MAIL_MAILER=smtp
+  MAIL_HOST=smtp.example.com
+  MAIL_PORT=587
+  MAIL_USERNAME=postmaster@example.com
+  MAIL_PASSWORD=your-smtp-password
+  MAIL_ENCRYPTION=starttls   # starttls | tls | none
+  MAIL_FROM_ADDRESS=noreply@frolax.agency
+  MAIL_FROM_NAME="Telpora"
+  TELPORA_SUPPORT_EMAIL=support@frolax.agency
+  ```
+- **Option B — Resend:**
   ```env
   MAIL_MAILER=resend
   RESEND_API_KEY=re_xxxxxxxxx
   MAIL_FROM_ADDRESS=noreply@frolax.agency
   MAIL_FROM_NAME="Telpora"
   ```
-- **Option B — AWS SES:**
+- **Option C — AWS SES:**
   ```env
   MAIL_MAILER=ses
   AWS_ACCESS_KEY_ID=AKIA...

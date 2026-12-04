@@ -10,6 +10,7 @@ pub mod dashboard;
 pub mod device_authorizations;
 pub mod health;
 pub mod internal;
+pub mod marketing;
 pub mod reserved_subdomains;
 pub mod reserved_tcp_ports;
 pub mod security_settings;
