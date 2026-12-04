@@ -20,9 +20,8 @@ cask "telpora-desktop" do
 
   app "Telpora.app"
 
-  postflight do
-    system_command "/usr/bin/xattr",
-                   args: ["-cr", "#{appdir}/Telpora.app"]
+  postflight_steps do
+    run "/usr/bin/xattr", args: ["-cr", "{{appdir}}/Telpora.app"]
   end
 
   zap trash: [
