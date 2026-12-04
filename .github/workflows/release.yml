@@ -43,12 +43,12 @@ jobs:
         include:
           - target: aarch64-apple-darwin
             asset_name: telpora-macos-aarch64
-            os: macos-14
+            os: macos-latest
             archive: tar.gz
             use_zigbuild: false
           - target: x86_64-apple-darwin
             asset_name: telpora-macos-x86_64
-            os: macos-14
+            os: macos-latest
             archive: tar.gz
             use_zigbuild: false
           - target: x86_64-unknown-linux-musl
