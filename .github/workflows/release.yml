@@ -260,24 +260,46 @@ jobs:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C link-arg=-fuse-ld=lld"
         run: ./scripts/build-sidecar.sh release
 
+      - name: Export optional signing credentials
+        shell: bash
+        env:
+          _APPLE_CERT: ${{ secrets.APPLE_CERTIFICATE }}
+          _APPLE_CERT_PW: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          _APPLE_SIGN_ID: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          _APPLE_ID: ${{ secrets.APPLE_ID }}
+          _APPLE_PW: ${{ secrets.APPLE_PASSWORD }}
+          _APPLE_TEAM: ${{ secrets.APPLE_TEAM_ID }}
+          _TAURI_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          _TAURI_KEY_PW: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          export_if_set() {
+            local name="$1" val="$2"
+            [ -n "$val" ] || return 0
+            {
+              echo "${name}<<__TELPORA_EOF__"
+              printf '%s\n' "$val"
+              echo "__TELPORA_EOF__"
+            } >> "$GITHUB_ENV"
+          }
+          export_if_set APPLE_CERTIFICATE "$_APPLE_CERT"
+          export_if_set APPLE_CERTIFICATE_PASSWORD "$_APPLE_CERT_PW"
+          export_if_set APPLE_SIGNING_IDENTITY "$_APPLE_SIGN_ID"
+          export_if_set APPLE_ID "$_APPLE_ID"
+          export_if_set APPLE_PASSWORD "$_APPLE_PW"
+          export_if_set APPLE_TEAM_ID "$_APPLE_TEAM"
+          export_if_set TAURI_SIGNING_PRIVATE_KEY "$_TAURI_KEY"
+          export_if_set TAURI_SIGNING_PRIVATE_KEY_PASSWORD "$_TAURI_KEY_PW"
+
       - name: Build and attach Tauri v2 Desktop installers
         uses: tauri-apps/tauri-action@v0
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C link-arg=-fuse-ld=lld"
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         with:
           projectPath: apps/desktop
           tauriScript: npx --no-install tauri
-          args: --target ${{ matrix.target }}
+          args: --target ${{ matrix.target }} ${{ runner.os == 'Windows' && contains(github.ref_name, '-') && '--bundles nsis' || '' }}
           includeUpdaterJson: false
           tagName: ${{ github.ref_name }}
           releaseName: "Telpora ${{ github.ref_name }}"
