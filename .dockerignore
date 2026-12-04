@@ -10,6 +10,7 @@ node_modules
 **/node_modules
 **/.env
 **/.env.*
+!.env.example
 !apps/console/.env.example
 apps/console/storage
 apps/console/public/build

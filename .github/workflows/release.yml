@@ -286,10 +286,142 @@ jobs:
         if: always()
         run: sccache --show-stats
 
-  docker:
+  build-console-assets:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            packages/ui/package-lock.json
+            apps/console/package-lock.json
+
+      - name: Install shared UI package dependencies
+        working-directory: packages/ui
+        run: npm ci
+
+      - name: Build Telpora Console frontend
+        working-directory: apps/console
+        run: |
+          npm ci
+          npm run build
+
+      - name: Stage Console static assets
+        run: |
+          mkdir -p console-assets
+          cp -R apps/console/public console-assets/public
+          cp -R apps/console/resources/views console-assets/views
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: console-assets
+          path: console-assets
+          retention-days: 1
+
+  build-server-binaries:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            target: x86_64-unknown-linux-gnu
+          - arch: arm64
+            target: aarch64-unknown-linux-gnu
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Set up sccache
+        uses: mozilla-actions/sccache-action@v0.0.9
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: "server-${{ matrix.target }}"
+          cache-on-failure: true
+
+      - name: Install amd64 build dependencies and lld
+        if: matrix.arch == 'amd64'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y lld libssl-dev pkg-config
+
+      - name: Install arm64 cross-compile toolchain
+        if: matrix.arch == 'arm64'
+        run: |
+          sudo dpkg --add-architecture arm64
+          sudo sed -i -E 's/^deb ([^[])/deb [arch=amd64] \1/' /etc/apt/sources.list /etc/apt/sources.list.d/*.list
+          CODENAME="$(lsb_release -cs)"
+          cat <<EOF | sudo tee /etc/apt/sources.list.d/arm64-ports.list
+          deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports ${CODENAME} main universe restricted
+          deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports ${CODENAME}-updates main universe restricted
+          deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports ${CODENAME}-security main universe restricted
+          EOF
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu libc6-dev-arm64-cross libssl-dev:arm64 pkg-config
+
+      - name: Build telpora-console and telpora-edge (${{ matrix.target }})
+        run: |
+          if [ "${{ matrix.arch }}" = "amd64" ]; then
+            export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C link-arg=-fuse-ld=lld"
+          else
+            export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
+            export CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc
+            export CXX_aarch64_unknown_linux_gnu=aarch64-linux-gnu-g++
+            export AR_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ar
+            export PKG_CONFIG_ALLOW_CROSS=1
+            export PKG_CONFIG_LIBDIR=/usr/lib/aarch64-linux-gnu/pkgconfig
+            export AARCH64_UNKNOWN_LINUX_GNU_OPENSSL_NO_VENDOR=1
+          fi
+          cargo build --release --target ${{ matrix.target }} \
+            -p telpora-console --bin telpora-console \
+            -p telpora-edged --bin telpora-edge
+
+      - name: Stage server binaries
+        run: |
+          mkdir -p server-binaries
+          cp "target/${{ matrix.target }}/release/telpora-console" server-binaries/telpora-console
+          cp "target/${{ matrix.target }}/release/telpora-edge" server-binaries/telpora-edge
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-binaries-${{ matrix.arch }}
+          path: server-binaries
+          retention-days: 1
+
+      - name: Show sccache stats
+        if: always()
+        run: sccache --show-stats
+
+  docker:
+    needs: [build-server-binaries, build-console-assets]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download amd64 server binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: server-binaries-amd64
+          path: docker-stage/amd64
+
+      - name: Download arm64 server binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: server-binaries-arm64
+          path: docker-stage/arm64
+
+      - name: Download Console static assets
+        uses: actions/download-artifact@v4
+        with:
+          name: console-assets
+          path: docker-stage/console-assets
 
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
@@ -303,28 +435,28 @@ jobs:
       - name: Build and push multi-arch telpora-console image
         uses: docker/build-push-action@v6
         with:
-          context: .
-          file: infra/docker/console.dockerfile
+          context: docker-stage
+          file: infra/docker/console.prebuilt.dockerfile
           platforms: linux/amd64,linux/arm64
           push: true
           tags: |
             ghcr.io/${{ github.repository_owner }}/telpora-console:${{ github.ref_name }}
             ${{ contains(github.ref_name, '-') && format('ghcr.io/{0}/telpora-console:alpha', github.repository_owner) || format('ghcr.io/{0}/telpora-console:latest', github.repository_owner) }}
-          cache-from: type=gha,scope=console
-          cache-to: type=gha,scope=console,mode=max
+          cache-from: type=gha,scope=console-runtime
+          cache-to: type=gha,scope=console-runtime,mode=max
 
       - name: Build and push multi-arch telpora-edge image
         uses: docker/build-push-action@v6
         with:
-          context: .
-          file: infra/docker/edge.dockerfile
+          context: docker-stage
+          file: infra/docker/edge.prebuilt.dockerfile
           platforms: linux/amd64,linux/arm64
           push: true
           tags: |
             ghcr.io/${{ github.repository_owner }}/telpora-edge:${{ github.ref_name }}
             ${{ contains(github.ref_name, '-') && format('ghcr.io/{0}/telpora-edge:alpha', github.repository_owner) || format('ghcr.io/{0}/telpora-edge:latest', github.repository_owner) }}
-          cache-from: type=gha,scope=edge
-          cache-to: type=gha,scope=edge,mode=max
+          cache-from: type=gha,scope=edge-runtime
+          cache-to: type=gha,scope=edge-runtime,mode=max
 
   homebrew:
     needs: [publish, build-desktop]
