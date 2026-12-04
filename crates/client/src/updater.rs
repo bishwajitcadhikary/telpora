@@ -9,8 +9,6 @@ use subtle::ConstantTimeEq;
 
 use crate::config::GlobalConfig;
 
-const DEFAULT_GITHUB_LATEST_URL: &str = "https://api.github.com/repos/telpora/telpora/releases/latest";
-
 #[derive(Debug, Deserialize)]
 struct ReleaseManifest {
     #[serde(alias = "tag_name", alias = "latest_version")]
@@ -52,9 +50,10 @@ pub async fn run_update(control_url_override: Option<&str>, check_only: bool) ->
     };
 
     // If the Control Plane returned version info without mirrored assets, fall back to GitHub Releases for binaries.
+    let default_github_latest = telpora_protocol::platform_config().github_releases_api_url();
     if manifest.assets.is_empty()
-        && manifest_url != DEFAULT_GITHUB_LATEST_URL
-        && let Ok(gh) = fetch_release_manifest(&client, DEFAULT_GITHUB_LATEST_URL).await
+        && manifest_url != default_github_latest
+        && let Ok(gh) = fetch_release_manifest(&client, &default_github_latest).await
         && !gh.assets.is_empty()
     {
         manifest = gh;
@@ -200,7 +199,7 @@ fn resolve_manifest_url(control_url_override: Option<&str>, config: &GlobalConfi
     if !ctrl.is_empty() {
         return format!("{}/api/v1/client/latest", ctrl.trim_end_matches('/'));
     }
-    DEFAULT_GITHUB_LATEST_URL.to_owned()
+    telpora_protocol::platform_config().github_releases_api_url()
 }
 
 async fn fetch_release_manifest(client: &reqwest::Client, url: &str) -> Result<ReleaseManifest, String> {

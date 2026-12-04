@@ -130,7 +130,7 @@ pub async fn show() -> laravel::Result<Json<ClientLatestResponse>> {
         .ok()
         .filter(|s| !s.trim().is_empty())
         .or_else(|| upstream.as_ref().and_then(|u| u.release_url.clone()))
-        .unwrap_or_else(|| "https://github.com/telpora/telpora/releases/latest".to_owned());
+        .unwrap_or_else(|| telpora_protocol::platform_config().github_latest_release_url());
 
     let assets = upstream.map(|u| u.assets).unwrap_or_default();
 

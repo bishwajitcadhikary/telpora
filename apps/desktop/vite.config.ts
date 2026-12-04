@@ -2,11 +2,13 @@ import { resolve } from 'node:path';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
+import { defineTelporaEnv } from '../../packages/shared/vite-env.mjs';
 
 const uiRoot = resolve(import.meta.dirname, '../../packages/ui');
 
 export default defineConfig({
     clearScreen: false,
+    define: defineTelporaEnv(resolve(import.meta.dirname, '../..')),
     plugins: [react(), tailwindcss()],
     resolve: {
         alias: [

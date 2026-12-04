@@ -5,6 +5,7 @@ WORKDIR /app/apps/console
 COPY apps/console/package.json apps/console/package-lock.json* ./
 RUN npm ci
 COPY packages /app/packages
+COPY .env.example /app/.env.example
 RUN cd /app/packages/ui && npm ci
 COPY apps/console/resources ./resources
 COPY apps/console/vite.config.ts apps/console/tsconfig.json apps/console/postcss.config.js* ./
@@ -62,7 +63,7 @@ RUN set -eux; \
     fi; \
     cargo chef cook --release --target "$RUST_TARGET" -p telpora-console --bin telpora-console --recipe-path recipe.json
 
-COPY Cargo.toml Cargo.lock ./
+COPY Cargo.toml Cargo.lock .env.example ./
 COPY crates ./crates
 COPY apps/console ./apps/console
 COPY apps/edge/Cargo.toml ./apps/edge/Cargo.toml

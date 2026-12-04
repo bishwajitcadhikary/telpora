@@ -13,7 +13,7 @@
 <p align="center">
   <a href="https://github.com/bishwajitcadhikary/telpora/releases"><img src="https://img.shields.io/github/v/release/bishwajitcadhikary/telpora?include_prereleases&label=release&style=flat-square" alt="Release" /></a>
   <a href="LICENSE.md"><img src="https://img.shields.io/badge/license-FSL--1.1--Apache--2.0-84cc16?style=flat-square" alt="License: FSL-1.1-Apache-2.0" /></a>
-  <a href="https://telpora.qzz.io"><img src="https://img.shields.io/badge/cloud-telpora.qzz.io-18181b?style=flat-square" alt="Telpora Cloud" /></a>
+  <a href="https://telpora.frolax.agency"><img src="https://img.shields.io/badge/cloud-telpora.frolax.agency-18181b?style=flat-square" alt="Telpora Cloud" /></a>
 </p>
 
 ---

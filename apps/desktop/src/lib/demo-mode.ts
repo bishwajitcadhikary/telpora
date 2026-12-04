@@ -1,3 +1,4 @@
+import { appConfig } from '@telpora/shared/config';
 import type {
     BreakpointRule,
     DecoderSummary,
@@ -1058,11 +1059,11 @@ function createInitialDemoState(): DemoState {
             },
         ],
         settings: {
-            control_url: 'https://telpora.qzz.io',
+            control_url: appConfig.consoleUrl,
             default_region: 'sgp',
-            default_domain: 'tpl.qd.je',
-            inspector_port: 4040,
-            max_logged_requests: 500,
+            default_domain: appConfig.tunnelDomain,
+            inspector_port: appConfig.inspectorPort,
+            max_logged_requests: appConfig.maxLoggedRequests,
             has_auth_token: true,
             auth_token_masked: 'tlp_live_9f8a••••••••••••c4e1',
             desktop: {
@@ -1174,7 +1175,7 @@ export function handleDemoCommand<T>(cmd: string, args?: Record<string, unknown>
             return undefined as T;
         case 'auth_start_device_flow': {
             demoDevicePollCount = 0;
-            const base = String(args?.controlUrl || state.settings.control_url || 'https://telpora.qzz.io').replace(
+            const base = String(args?.controlUrl || state.settings.control_url || appConfig.consoleUrl).replace(
                 /\/+$/,
                 '',
             );
@@ -1192,7 +1193,7 @@ export function handleDemoCommand<T>(cmd: string, args?: Record<string, unknown>
             if (demoDevicePollCount < 2) {
                 return { status: 'pending' } as T;
             }
-            const base = String(args?.controlUrl || state.settings.control_url || 'https://telpora.qzz.io').replace(
+            const base = String(args?.controlUrl || state.settings.control_url || appConfig.consoleUrl).replace(
                 /\/+$/,
                 '',
             );
@@ -1205,7 +1206,7 @@ export function handleDemoCommand<T>(cmd: string, args?: Record<string, unknown>
             return { status: 'approved', access_token: 'tlp_live_demo_9f8a' } as T;
         }
         case 'auth_set_token': {
-            const base = String(args?.controlUrl || state.settings.control_url || 'https://telpora.qzz.io').replace(
+            const base = String(args?.controlUrl || state.settings.control_url || appConfig.consoleUrl).replace(
                 /\/+$/,
                 '',
             );
@@ -1659,8 +1660,8 @@ export function handleDemoCommand<T>(cmd: string, args?: Record<string, unknown>
                         info: {
                             id: 'sgp',
                             label: 'Asia Pacific (Singapore)',
-                            edge_url: 'wss://sgp.telpora.io',
-                            ping_url: 'https://sgp.telpora.io/health',
+                            edge_url: `wss://sgp.${appConfig.appHost}`,
+                            ping_url: `https://sgp.${appConfig.appHost}/health`,
                             healthy_nodes: 3,
                             active_tunnels: 42,
                         },
@@ -1670,8 +1671,8 @@ export function handleDemoCommand<T>(cmd: string, args?: Record<string, unknown>
                         info: {
                             id: 'us-east',
                             label: 'US East (Virginia)',
-                            edge_url: 'wss://us-east.telpora.io',
-                            ping_url: 'https://us-east.telpora.io/health',
+                            edge_url: `wss://us-east.${appConfig.appHost}`,
+                            ping_url: `https://us-east.${appConfig.appHost}/health`,
                             healthy_nodes: 4,
                             active_tunnels: 118,
                         },
@@ -1681,8 +1682,8 @@ export function handleDemoCommand<T>(cmd: string, args?: Record<string, unknown>
                         info: {
                             id: 'eu-west',
                             label: 'EU West (Frankfurt)',
-                            edge_url: 'wss://eu-west.telpora.io',
-                            ping_url: 'https://eu-west.telpora.io/health',
+                            edge_url: `wss://eu-west.${appConfig.appHost}`,
+                            ping_url: `https://eu-west.${appConfig.appHost}/health`,
                             healthy_nodes: 3,
                             active_tunnels: 67,
                         },
@@ -1692,8 +1693,8 @@ export function handleDemoCommand<T>(cmd: string, args?: Record<string, unknown>
                         info: {
                             id: 'ap-northeast',
                             label: 'Asia Pacific (Tokyo)',
-                            edge_url: 'wss://ap-northeast.telpora.io',
-                            ping_url: 'https://ap-northeast.telpora.io/health',
+                            edge_url: `wss://ap-northeast.${appConfig.appHost}`,
+                            ping_url: `https://ap-northeast.${appConfig.appHost}/health`,
                             healthy_nodes: 2,
                             active_tunnels: 29,
                         },

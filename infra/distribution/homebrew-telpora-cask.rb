@@ -9,7 +9,7 @@ cask "telpora" do
       verified: "github.com/bishwajitcadhikary/telpora/"
   name "Telpora"
   desc "Cross-platform tunneling workbench, local web inspector, and menu bar companion"
-  homepage "https://telpora.dev"
+  homepage "https://telpora.frolax.agency"
 
   livecheck do
     url :url

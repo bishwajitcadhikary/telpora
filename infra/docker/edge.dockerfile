@@ -43,7 +43,7 @@ RUN set -eux; \
     fi; \
     cargo chef cook --release --target "$RUST_TARGET" -p telpora-edged --bin telpora-edge --recipe-path recipe.json
 
-COPY Cargo.toml Cargo.lock ./
+COPY Cargo.toml Cargo.lock .env.example ./
 COPY crates ./crates
 COPY apps/edge ./apps/edge
 COPY apps/console/Cargo.toml ./apps/console/Cargo.toml

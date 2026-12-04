@@ -1,6 +1,6 @@
 class Telpora < Formula
   desc "Fast, multi-tenant Rust tunneling CLI with embedded local web inspector"
-  homepage "https://telpora.dev"
+  homepage "https://telpora.frolax.agency"
   version "0.1.0-alpha.1"
   license "FSL-1.1-Apache-2.0"
 

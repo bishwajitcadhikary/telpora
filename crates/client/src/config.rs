@@ -191,19 +191,19 @@ impl Default for GlobalConfig {
 }
 
 fn default_control_url() -> String {
-    "https://telpora.qzz.io".to_owned()
+    telpora_protocol::platform_config().console_url.clone()
 }
 
 fn default_region() -> String {
-    "auto".to_owned()
+    telpora_protocol::platform_config().default_region.clone()
 }
 
 fn default_inspector_port() -> u16 {
-    4040
+    telpora_protocol::platform_config().inspector_port
 }
 
 fn default_max_logged_requests() -> usize {
-    250
+    telpora_protocol::platform_config().max_logged_requests
 }
 
 #[derive(Debug, Error)]
@@ -313,6 +313,12 @@ impl GlobalConfig {
             && !url.trim().is_empty()
         {
             return url.trim().trim_end_matches('/').to_owned();
+        }
+
+        if let Ok(env_url) = std::env::var("TELPORA_CONSOLE_URL")
+            && !env_url.trim().is_empty()
+        {
+            return env_url.trim().trim_end_matches('/').to_owned();
         }
 
         if let Ok(env_url) = std::env::var("TELPORA_CONTROL_URL")

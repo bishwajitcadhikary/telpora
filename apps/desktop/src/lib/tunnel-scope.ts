@@ -1,3 +1,4 @@
+import { appConfig } from '@telpora/shared/config';
 import type { ManagedTunnelSnapshot, PausedRequest, TrafficEntry, TunnelScopeContext } from '@/lib/types';
 
 export function getTunnelScopeKey(tunnel: ManagedTunnelSnapshot): string {
@@ -143,7 +144,7 @@ export function formatUptime(startedAtMs: number, nowMs = Date.now()): string {
 
 export function detectTcpConnectCommand(publicUrl: string, localTarget: string): { label: string; command: string } {
     const cleaned = publicUrl.replace(/^tcp:\/\//i, '');
-    const [host = 'edge.telpora.io', port = '10000'] = cleaned.split(':');
+    const [host = appConfig.tunnelDomain, port = '10000'] = cleaned.split(':');
     const localPort = localTarget.split(':').pop() ?? '';
     switch (localPort) {
         case '5432':

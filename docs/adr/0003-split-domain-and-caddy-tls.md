@@ -12,8 +12,8 @@ Separately, users bring custom domains that require automated HTTPS certificate 
 
 ## Decision
 1. **Configurable Split-Domain Routing:**
-   - `TELPORA_APP_HOST`: Dedicated domain for the SaaS landing page, User Portal, API, and Super-Admin Panel (e.g., `telpora.io`).
-   - `TELPORA_TUNNEL_DOMAIN`: Separate root domain for untrusted user tunnels (e.g., `telpora.dev` -> `*.telpora.dev`).
+   - `TELPORA_APP_HOST`: Dedicated domain for the SaaS landing page, User Portal, API, and Super-Admin Panel (e.g., `telpora.frolax.agency`).
+   - `TELPORA_TUNNEL_DOMAIN`: Separate root domain for untrusted user tunnels (e.g., `telpora.qzz.io` -> `*.telpora.qzz.io`).
    - **Local Dev Support:** Both settings may point to `telpora.localhost` (with `*.telpora.localhost` for tunnels) so developers don't need two domains locally.
 2. **Caddy Reverse Proxy + On-Demand TLS:**
    - Caddy terminates TLS at the edge using a wildcard certificate for `*.TELPORA_TUNNEL_DOMAIN`, a standard cert for `TELPORA_APP_HOST`, and Caddy **On-Demand TLS** for user custom domains.

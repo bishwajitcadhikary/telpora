@@ -1,21 +1,21 @@
 # Production Caddy configuration for Telpora (Split-Domain + On-Demand TLS)
 #
 # Environment variables:
-#   TELPORA_APP_HOST        Control Plane domain (e.g. telpora.io)
-#   TELPORA_TUNNEL_DOMAIN   Tunnel root domain (e.g. telpora.dev)
+#   TELPORA_APP_HOST        Control Plane domain (e.g. telpora.frolax.agency)
+#   TELPORA_TUNNEL_DOMAIN   Tunnel root domain (e.g. telpora.qzz.io)
 #   TELPORA_ACME_EMAIL      Let's Encrypt / ZeroSSL contact email
 #   TELPORA_CONTROL_UPSTREAM Default: 127.0.0.1:8000
 #   TELPORA_EDGE_UPSTREAM    Default: 127.0.0.1:8080
 
 {
-	email {$TELPORA_ACME_EMAIL:ops@telpora.io}
+	email {$TELPORA_ACME_EMAIL:ops@frolax.agency}
 	on_demand_tls {
 		ask http://{$TELPORA_CONTROL_UPSTREAM:127.0.0.1:8000}/internal/can-issue-certificate
 	}
 }
 
 # 1. Control Plane (Landing Page, User Portal, API, Super-Admin)
-{$TELPORA_APP_HOST:telpora.io} {
+{$TELPORA_APP_HOST:telpora.frolax.agency} {
 	# Never expose /internal/* publicly through Caddy.
 	@internal path /internal/*
 	respond @internal 404
@@ -26,8 +26,8 @@
 	}
 }
 
-# 2. Wildcard Default Tunnel Domain (*.telpora.dev) — DNS-01 wildcard cert (avoids Let's Encrypt 50 certs/week limit)
-*.{$TELPORA_TUNNEL_DOMAIN:telpora.dev}, {$TELPORA_TUNNEL_DOMAIN:telpora.dev} {
+# 2. Wildcard Default Tunnel Domain (*.telpora.qzz.io) — DNS-01 wildcard cert (avoids Let's Encrypt 50 certs/week limit)
+*.{$TELPORA_TUNNEL_DOMAIN:telpora.qzz.io}, {$TELPORA_TUNNEL_DOMAIN:telpora.qzz.io} {
 	tls {
 		dns {$TELPORA_CADDY_DNS_PROVIDER:cloudflare} {$TELPORA_CADDY_DNS_TOKEN}
 	}

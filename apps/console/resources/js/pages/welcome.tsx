@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 
+import { appConfig } from '@telpora/shared/config';
 import { TelporaMark } from '@telpora/ui/app-shell';
 import { Badge } from '@telpora/ui/badge';
 import { Button } from '@telpora/ui/button';
@@ -44,8 +45,8 @@ interface WelcomeProps {
 }
 
 const QUICKSTART_CMD = 'telpora share 3000 --subdomain demo';
-const RELEASES_URL = 'https://github.com/bishwajitcadhikary/telpora/releases';
-const GITHUB_URL = 'https://github.com/bishwajitcadhikary/telpora';
+const RELEASES_URL = appConfig.releasesUrl;
+const GITHUB_URL = appConfig.githubUrl;
 
 const CAPABILITIES = [
     {
@@ -303,7 +304,10 @@ export default function Welcome({ appHost, tunnelDomain, protocolVersion, name =
                                         </div>
                                     </TabsContent>
 
-                                    <TabsContent value="inspector" className="m-0 divide-y divide-border/60 p-2 font-mono text-[11px]">
+                                    <TabsContent
+                                        value="inspector"
+                                        className="m-0 divide-y divide-border/60 p-2 font-mono text-[11px]"
+                                    >
                                         {[
                                             {
                                                 status: '200',
@@ -343,7 +347,10 @@ export default function Welcome({ appHost, tunnelDomain, protocolVersion, name =
                                                 className="flex items-center justify-between gap-2 rounded-xl px-3 py-2.5"
                                             >
                                                 <div className="flex min-w-0 items-center gap-2">
-                                                    <Badge variant={row.tone} className="w-10 justify-center px-1 py-0 text-[10px]">
+                                                    <Badge
+                                                        variant={row.tone}
+                                                        className="w-10 justify-center px-1 py-0 text-[10px]"
+                                                    >
                                                         {row.status}
                                                     </Badge>
                                                     <span className="w-10 shrink-0 font-semibold text-foreground">

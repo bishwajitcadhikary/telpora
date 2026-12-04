@@ -1,4 +1,5 @@
 import { listen } from '@tauri-apps/api/event';
+import { appConfig } from '@telpora/shared/config';
 import { AppShell, type AppShellNavSection } from '@telpora/ui/app-shell';
 import { Badge } from '@telpora/ui/badge';
 import { Button } from '@telpora/ui/button';
@@ -113,11 +114,11 @@ import { TunnelDetailView } from '@/views/tunnel-detail-view';
 import { type PendingTunnelStart, TunnelsView } from '@/views/tunnels-view';
 
 const DEFAULT_SETTINGS: DesktopSettingsResponse = {
-    control_url: 'https://telpora.qzz.io',
-    default_region: 'auto',
+    control_url: appConfig.consoleUrl,
+    default_region: appConfig.defaultRegion,
     default_domain: 'telpora.test',
-    inspector_port: 4040,
-    max_logged_requests: 500,
+    inspector_port: appConfig.inspectorPort,
+    max_logged_requests: appConfig.maxLoggedRequests,
     has_auth_token: false,
     auth_token_masked: '',
     desktop: {

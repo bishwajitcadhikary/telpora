@@ -4,10 +4,12 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import laravel from 'laravel-vite-plugin';
 import { defineConfig, lazyPlugins } from 'vite-plus';
+import { defineTelporaEnv } from '../../packages/shared/vite-env.mjs';
 
 const uiRoot = resolve(import.meta.dirname, '../../packages/ui');
 
 export default defineConfig({
+    define: defineTelporaEnv(resolve(import.meta.dirname, '../..')),
     resolve: {
         alias: [
             { find: '@telpora/ui/styles', replacement: resolve(uiRoot, 'src/styles') },

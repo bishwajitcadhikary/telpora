@@ -1,3 +1,4 @@
+import { appConfig } from '@telpora/shared/config';
 import { TelporaMark } from '@telpora/ui/app-shell';
 import { Badge } from '@telpora/ui/badge';
 import { Button } from '@telpora/ui/button';
@@ -48,9 +49,6 @@ import type {
     McpClientStatus,
 } from '@/lib/types';
 
-const viteEnv = (import.meta as ImportMeta & { env?: { VITE_TELPORA_CLOUD_URL?: string } }).env;
-export const MAIN_CLOUD_URL = viteEnv?.VITE_TELPORA_CLOUD_URL?.trim().replace(/\/$/, '') || 'https://telpora.qzz.io';
-
 export type WizardStepId = 'welcome' | 'connect' | 'setup' | 'ready';
 const STEPS: WizardStepId[] = ['welcome', 'connect', 'setup', 'ready'];
 
@@ -98,7 +96,7 @@ export function OnboardingWizard({
     // Step 2: Connect state (Main Cloud default; Self-Hosted low-emphasis disclosure)
     const [selfHostedOpen, setSelfHostedOpen] = useState(false);
     const [selfHostedUrl, setSelfHostedUrl] = useState(
-        settings.control_url && settings.control_url !== MAIN_CLOUD_URL ? settings.control_url : '',
+        settings.control_url && settings.control_url !== appConfig.consoleUrl ? settings.control_url : '',
     );
     const [usingSelfHosted, setUsingSelfHosted] = useState(false);
     const [tokenMode, setTokenMode] = useState(false);
@@ -131,7 +129,7 @@ export function OnboardingWizard({
         if (usingSelfHosted) {
             return selfHostedUrl.trim().replace(/\/$/, '');
         }
-        return MAIN_CLOUD_URL;
+        return appConfig.consoleUrl;
     }, [selfHostedUrl, usingSelfHosted]);
 
     const stopPolling = useCallback(() => {
@@ -669,7 +667,7 @@ export function OnboardingWizard({
                                                                     Telpora Cloud
                                                                 </p>
                                                                 <p className="truncate font-mono text-[11px] text-muted-foreground">
-                                                                    {MAIN_CLOUD_URL.replace(/^https?:\/\//, '')}
+                                                                    {appConfig.appHost}
                                                                 </p>
                                                             </div>
                                                             <Badge variant="secondary" className="text-[10px]">
@@ -682,7 +680,7 @@ export function OnboardingWizard({
                                                             size="lg"
                                                             className="w-full gap-2"
                                                             disabled={authBusy}
-                                                            onClick={() => void handleStartDeviceSignIn(MAIN_CLOUD_URL)}
+                                                            onClick={() => void handleStartDeviceSignIn(appConfig.consoleUrl)}
                                                         >
                                                             {authBusy ? (
                                                                 <Loader2 className="size-4 animate-spin" />
