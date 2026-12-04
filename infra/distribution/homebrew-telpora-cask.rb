@@ -20,10 +20,20 @@ cask "telpora-desktop" do
 
   app "Telpora.app"
 
+  postflight do
+    system_command "/usr/bin/xattr",
+                   args: ["-cr", "#{appdir}/Telpora.app"]
+  end
+
   zap trash: [
     "~/Library/Application Support/agency.frolax.telpora.desktop",
     "~/Library/Caches/agency.frolax.telpora.desktop",
     "~/Library/Preferences/agency.frolax.telpora.desktop.plist",
     "~/Library/Saved Application State/agency.frolax.telpora.desktop.savedState",
   ]
+
+  caveats <<~EOS
+    Telpora Desktop is currently distributed without an Apple Developer ID signature.
+    Homebrew automatically clears the macOS quarantine attribute after installation.
+  EOS
 end
