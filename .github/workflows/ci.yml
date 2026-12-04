@@ -5,8 +5,15 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   CARGO_TERM_COLOR: always
+  SCCACHE_GHA_ENABLED: "true"
+  RUSTC_WRAPPER: sccache
+  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
 
 jobs:
   verify:
@@ -36,16 +43,28 @@ jobs:
         with:
           components: rustfmt, clippy
 
+      - name: Set up sccache
+        uses: mozilla-actions/sccache-action@v0.0.9
+
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ci-linux
+          cache-on-failure: true
 
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            apps/inspector/package-lock.json
+            packages/ui/package-lock.json
+            apps/desktop/package-lock.json
+            apps/console/package-lock.json
 
-      - name: Install Linux Tauri system libraries
+      - name: Install Linux Tauri system libraries and mold linker
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libxdo-dev
+          sudo apt-get install -y mold libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libxdo-dev
 
       - name: Check lowercase filenames and Base UI invariant
         run: ./scripts/check-conventions.sh
@@ -89,3 +108,7 @@ jobs:
           REDIS_URL: redis://127.0.0.1:6379
           APP_KEY: base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
         run: cargo test --workspace
+
+      - name: Show sccache stats
+        if: always()
+        run: sccache --show-stats

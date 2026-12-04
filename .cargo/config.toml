@@ -1,4 +1,4 @@
 include = [{ path = "config.local.toml", optional = true }]
 
-[build]
-build-dir = "{cargo-cache-home}/build/laravel-rust"
+# Keep `build.build-dir` in `.cargo/config.local.toml` for local shared caches
+# so CI runners keep intermediates inside `target/` where `rust-cache` expects them.

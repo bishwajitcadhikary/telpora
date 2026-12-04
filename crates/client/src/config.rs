@@ -343,7 +343,7 @@ fn keychain_enabled() -> bool {
 }
 
 fn keychain_entry() -> Result<keyring::Entry, keyring::Error> {
-    keyring::Entry::new("io.telpora.cli", "auth_token")
+    keyring::Entry::new("agency.frolax.telpora.cli", "auth_token")
 }
 
 pub fn mask_token(token: &str) -> String {

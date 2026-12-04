@@ -9,6 +9,11 @@ permissions:
   contents: write
   packages: write
 
+env:
+  CARGO_TERM_COLOR: always
+  SCCACHE_GHA_ENABLED: "true"
+  RUSTC_WRAPPER: sccache
+
 jobs:
   # Build the embedded Preact Local Inspector ONCE on cheap ubuntu-latest
   # instead of installing Node & rebuilding it 9 times across macOS/Windows/Linux.
@@ -81,9 +86,13 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
+      - name: Set up sccache
+        uses: mozilla-actions/sccache-action@v0.0.9
+
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: "cli-${{ matrix.target }}"
+          cache-on-failure: true
 
       - name: Install Zig for static Linux musl cross builds
         if: matrix.use_zigbuild == true
@@ -128,6 +137,10 @@ jobs:
             telpora-${{ matrix.target }}.zip
             ${{ matrix.asset_name }}
           retention-days: 1
+
+      - name: Show sccache stats
+        if: always()
+        run: sccache --show-stats
 
   publish:
     needs: build
@@ -196,15 +209,19 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
+      - name: Set up sccache
+        uses: mozilla-actions/sccache-action@v0.0.9
+
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: "desktop-${{ matrix.target }}"
+          cache-on-failure: true
 
-      - name: Install Linux Tauri dependencies
+      - name: Install Linux Tauri dependencies and lld linker
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libxdo-dev
+          sudo apt-get install -y lld libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libxdo-dev
 
       - name: Install shared UI package dependencies
         working-directory: packages/ui
@@ -240,11 +257,13 @@ jobs:
         if: runner.os == 'Linux'
         env:
           TARGET_TRIPLE: ${{ matrix.target }}
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C link-arg=-fuse-ld=lld"
         run: ./scripts/build-sidecar.sh release
 
       - name: Build and attach Tauri v2 Desktop installers
         uses: tauri-apps/tauri-action@v0
         env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C link-arg=-fuse-ld=lld"
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -262,6 +281,10 @@ jobs:
           releaseName: "Telpora ${{ github.ref_name }}"
           releaseDraft: false
           prerelease: ${{ contains(github.ref_name, '-') }}
+
+      - name: Show sccache stats
+        if: always()
+        run: sccache --show-stats
 
   docker:
     runs-on: ubuntu-latest
@@ -302,3 +325,83 @@ jobs:
             ${{ contains(github.ref_name, '-') && format('ghcr.io/{0}/telpora-edge:alpha', github.repository_owner) || format('ghcr.io/{0}/telpora-edge:latest', github.repository_owner) }}
           cache-from: type=gha,scope=edge
           cache-to: type=gha,scope=edge,mode=max
+
+  homebrew:
+    needs: [publish, build-desktop]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download release checksums and macOS DMGs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p release-assets dist
+          gh release download "${GITHUB_REF_NAME}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --dir release-assets \
+            --pattern "SHA256SUMS.txt" \
+            --pattern "*.dmg"
+
+      - name: Render Homebrew Formula and Cask
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          SUMS="release-assets/SHA256SUMS.txt"
+
+          ARM64_MAC_CLI="$(awk '/ telpora-aarch64-apple-darwin\.tar\.gz$/ {print $1}' "$SUMS")"
+          X64_MAC_CLI="$(awk '/ telpora-x86_64-apple-darwin\.tar\.gz$/ {print $1}' "$SUMS")"
+          ARM64_LINUX_CLI="$(awk '/ telpora-aarch64-unknown-linux-musl\.tar\.gz$/ {print $1}' "$SUMS")"
+          X64_LINUX_CLI="$(awk '/ telpora-x86_64-unknown-linux-musl\.tar\.gz$/ {print $1}' "$SUMS")"
+
+          ARM64_DMG="$(find release-assets -maxdepth 1 -name '*_aarch64.dmg' | head -n 1)"
+          X64_DMG="$(find release-assets -maxdepth 1 -name '*_x64.dmg' | head -n 1)"
+          ARM64_DMG_SHA="$(sha256sum "$ARM64_DMG" | awk '{print $1}')"
+          X64_DMG_SHA="$(sha256sum "$X64_DMG" | awk '{print $1}')"
+
+          sed -e "s|bishwajitcadhikary/telpora|${GITHUB_REPOSITORY}|g" \
+              -e "s|version \".*\"|version \"${VERSION}\"|" \
+              -e "s|REPLACE_WITH_ARM64_MACOS_SHA256|${ARM64_MAC_CLI}|" \
+              -e "s|REPLACE_WITH_X86_64_MACOS_SHA256|${X64_MAC_CLI}|" \
+              -e "s|REPLACE_WITH_ARM64_LINUX_SHA256|${ARM64_LINUX_CLI}|" \
+              -e "s|REPLACE_WITH_X86_64_LINUX_SHA256|${X64_LINUX_CLI}|" \
+              infra/distribution/homebrew-telpora.rb > dist/telpora.rb
+
+          sed -e "s|bishwajitcadhikary/telpora|${GITHUB_REPOSITORY}|g" \
+              -e "s|version \".*\"|version \"${VERSION}\"|" \
+              -e "s|REPLACE_WITH_ARM64_DMG_SHA256|${ARM64_DMG_SHA}|" \
+              -e "s|REPLACE_WITH_X64_DMG_SHA256|${X64_DMG_SHA}|" \
+              infra/distribution/homebrew-telpora-cask.rb > dist/telpora-cask.rb
+
+      - name: Attach rendered Homebrew manifests to release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "${GITHUB_REF_NAME}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --clobber \
+            dist/telpora.rb \
+            dist/telpora-cask.rb
+
+      - name: Push Formula and Cask to Homebrew tap
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAP_REPO: ${{ vars.HOMEBREW_TAP_REPO || format('{0}/homebrew-telpora', github.repository_owner) }}
+        run: |
+          if [ -z "$TAP_TOKEN" ]; then
+            echo "HOMEBREW_TAP_TOKEN not set; skipping tap push (rendered files attached to GitHub Release)."
+            exit 0
+          fi
+          git clone "https://x-access-token:${TAP_TOKEN}@github.com/${TAP_REPO}.git" tap-repo
+          mkdir -p tap-repo/Formula tap-repo/Casks
+          cp dist/telpora.rb tap-repo/Formula/telpora.rb
+          cp dist/telpora-cask.rb tap-repo/Casks/telpora.rb
+          cd tap-repo
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/telpora.rb Casks/telpora.rb
+          if git diff --cached --quiet; then
+            echo "Homebrew tap already up to date."
+            exit 0
+          fi
+          git commit -m "chore(homebrew): update telpora to ${GITHUB_REF_NAME}"
+          git push

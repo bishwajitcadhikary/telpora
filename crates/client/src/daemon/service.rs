@@ -35,7 +35,7 @@ fn launchd_plist_path() -> Result<PathBuf, String> {
     Ok(home
         .join("Library")
         .join("LaunchAgents")
-        .join("io.telpora.daemon.plist"))
+        .join("agency.frolax.telpora.daemon.plist"))
 }
 
 #[cfg(target_os = "linux")]
@@ -107,7 +107,7 @@ pub fn install_service() -> Result<ServiceStatus, String> {
 <plist version="1.0">
 <dict>
     <key>Label</key>
-    <string>io.telpora.daemon</string>
+    <string>agency.frolax.telpora.daemon</string>
     <key>ProgramArguments</key>
     <array>
         <string>{bin}</string>
