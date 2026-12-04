@@ -8055,7 +8055,7 @@ dependencies = [
 
 [[package]]
 name = "telpora-cli"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "axum",
  "clap",
@@ -8070,7 +8070,7 @@ dependencies = [
 
 [[package]]
 name = "telpora-client"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "axum",
  "brotli 7.0.0",
@@ -8113,7 +8113,7 @@ dependencies = [
 
 [[package]]
 name = "telpora-console"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "ammonia",
  "async-trait",
@@ -8142,7 +8142,7 @@ dependencies = [
 
 [[package]]
 name = "telpora-desktop"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "dirs 6.0.0",
  "qrcode",
@@ -8170,7 +8170,7 @@ dependencies = [
 
 [[package]]
 name = "telpora-edge"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "async-trait",
  "axum",
@@ -8200,7 +8200,7 @@ dependencies = [
 
 [[package]]
 name = "telpora-edged"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "telpora-edge",
  "tokio",
@@ -8210,7 +8210,7 @@ dependencies = [
 
 [[package]]
 name = "telpora-protocol"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "bytes",
  "futures-util",
