@@ -1,12 +1,11 @@
-cask "telpora" do
+cask "telpora-desktop" do
   arch arm: "aarch64", intel: "x64"
 
   version "0.1.0-alpha.2"
   sha256 arm:   "REPLACE_WITH_ARM64_DMG_SHA256",
          intel: "REPLACE_WITH_X64_DMG_SHA256"
 
-  url "https://github.com/bishwajitcadhikary/telpora/releases/download/v#{version}/Telpora_#{version}_#{arch}.dmg",
-      verified: "github.com/bishwajitcadhikary/telpora/"
+  url "https://github.com/bishwajitcadhikary/telpora/releases/download/v#{version}/Telpora_#{version}_#{arch}.dmg"
   name "Telpora"
   desc "Cross-platform tunneling workbench, local web inspector, and menu bar companion"
   homepage "https://telpora.frolax.agency"
@@ -17,7 +16,7 @@ cask "telpora" do
   end
 
   auto_updates true
-  depends_on macos: ">= :monterey"
+  depends_on macos: :monterey
 
   app "Telpora.app"
 
