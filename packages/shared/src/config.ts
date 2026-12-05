@@ -22,13 +22,13 @@ function parseHost(url: string, fallback: string): string {
     }
 }
 
-const consoleUrl = envStr('TELPORA_CONSOLE_URL', 'https://telpora.frolax.agency').replace(/\/+$/, '');
-const githubRepo = envStr('TELPORA_GITHUB_REPO', 'bishwajitcadhikary/telpora');
+const consoleUrl = envStr('TELPORA_CONSOLE_URL', 'https://telpora.com').replace(/\/+$/, '');
+const githubRepo = envStr('TELPORA_GITHUB_REPO', 'telpora/telpora');
 
 export const appConfig = {
     consoleUrl,
-    appHost: parseHost(consoleUrl, 'telpora.frolax.agency'),
-    tunnelDomain: envStr('TELPORA_TUNNEL_DOMAIN', 'telpora.qzz.io'),
+    appHost: parseHost(consoleUrl, 'telpora.com'),
+    tunnelDomain: envStr('TELPORA_TUNNEL_DOMAIN', 'tlpr.cc'),
     defaultRegion: envStr('TELPORA_DEFAULT_REGION', 'auto'),
     inspectorPort: envInt('TELPORA_INSPECTOR_PORT', 4040),
     maxLoggedRequests: envInt('TELPORA_MAX_LOGGED_REQUESTS', 500),
@@ -37,5 +37,5 @@ export const appConfig = {
     githubRepo,
     githubUrl: `https://github.com/${githubRepo}`,
     releasesUrl: `https://github.com/${githubRepo}/releases`,
-    supportEmail: envStr('TELPORA_SUPPORT_EMAIL', 'ops@frolax.agency'),
+    supportEmail: envStr('TELPORA_SUPPORT_EMAIL', 'support@telpora.com'),
 } as const;

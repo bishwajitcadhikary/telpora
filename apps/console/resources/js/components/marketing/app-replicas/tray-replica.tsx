@@ -6,7 +6,7 @@ interface TrayReplicaProps {
     tunnelDomain?: string;
 }
 
-export function TrayReplica({ tunnelDomain = 'telpora.qzz.io' }: TrayReplicaProps) {
+export function TrayReplica({ tunnelDomain = 'tlpr.cc' }: TrayReplicaProps) {
     const [copied, setCopied] = useState(false);
     const [viteShared, setViteShared] = useState(false);
 

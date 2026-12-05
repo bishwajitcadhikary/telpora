@@ -85,7 +85,7 @@ export default function DocsShowPage({ section, slug, appHost, appVersion }: Doc
                     <SiteCodeBlock
                         title="Fastest path to your first tunnel"
                         language="bash"
-                        code={`brew install bishwajitcadhikary/telpora/telpora
+                        code={`brew install telpora/telpora/telpora
 telpora login
 telpora share 3000 --subdomain demo`}
                     />

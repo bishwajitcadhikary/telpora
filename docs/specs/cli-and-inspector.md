@@ -38,7 +38,7 @@
 
 ### Global Config (`~/.config/telpora/config.toml`)
 ```toml
-control_url = "https://telpora.frolax.agency"
+control_url = "https://telpora.com"
 default_region = "auto"
 auth_token = "tlp_live_..."
 default_domain = ""

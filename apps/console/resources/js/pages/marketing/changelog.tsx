@@ -1,6 +1,8 @@
 import { ArrowUpRight } from 'lucide-react';
 
+import { ClosingCtaBand } from '@/components/marketing/closing-cta-band';
 import { InlineRichText } from '@/components/marketing/inline-rich-text';
+import { MarketingPageHero } from '@/components/marketing/marketing-page-hero';
 import { SeoHead } from '@/components/marketing/seo-head';
 import { SiteCodeBlock } from '@/components/marketing/site-code-block';
 import { CHANGELOG_RELEASES } from '@/content/changelog';
@@ -21,33 +23,23 @@ export default function ChangelogPage({ appHost, appVersion }: ChangelogProps) {
                 appHost={appHost}
             />
 
-            <section className="pt-14 pb-20 sm:pt-20 sm:pb-28">
-                <div className="mx-auto max-w-4xl px-4 sm:px-6">
-                    <div className="max-w-2xl">
-                        <p className="text-xs font-medium uppercase tracking-[0.18em] text-muted-foreground">
-                            Releases
-                        </p>
-                        <h1 className="mt-3 text-4xl font-semibold tracking-tight text-foreground sm:text-5xl">
-                            Changelog
-                        </h1>
-                        <p className="mt-4 text-base leading-relaxed text-muted-foreground">
-                            Every release published across the Telpora CLI, Desktop Workbench, Rust Edge, and Control
-                            Plane.
-                        </p>
-                    </div>
-
-                    <div className="mt-8">
-                        <SiteCodeBlock
-                            title="Upgrade to latest release"
-                            language="bash"
-                            code={`brew upgrade bishwajitcadhikary/telpora/telpora
-brew upgrade --cask bishwajitcadhikary/telpora/telpora-desktop
+            <MarketingPageHero
+                withCanvas={false}
+                eyebrow="Releases"
+                title="Changelog"
+                description="Every release published across the Telpora CLI, Desktop Workbench, Rust Edge, and Control Plane."
+            >
+                <div className="max-w-4xl">
+                    <SiteCodeBlock
+                        title="Upgrade to latest release"
+                        language="bash"
+                        code={`brew upgrade telpora/telpora/telpora
+brew upgrade --cask telpora/telpora/telpora-desktop
 # Or self-update standalone CLI:
 telpora update`}
-                        />
-                    </div>
+                    />
 
-                    <div className="mt-14 divide-y divide-border border-t border-border">
+                    <div className="mt-12 divide-y divide-border border-t border-border">
                         {CHANGELOG_RELEASES.map((release) => (
                             <section
                                 key={release.version}
@@ -80,7 +72,7 @@ telpora update`}
 
                                     {release.added.length > 0 ? (
                                         <div>
-                                            <p className="text-xs font-semibold uppercase tracking-wider text-foreground">
+                                            <p className="font-mono text-xs font-semibold uppercase tracking-wider text-brand-moss">
                                                 Added
                                             </p>
                                             <ul className="mt-2.5 list-disc space-y-1.5 pl-5 text-sm leading-relaxed text-muted-foreground">
@@ -95,7 +87,7 @@ telpora update`}
 
                                     {release.improved.length > 0 ? (
                                         <div>
-                                            <p className="text-xs font-semibold uppercase tracking-wider text-foreground">
+                                            <p className="font-mono text-xs font-semibold uppercase tracking-wider text-foreground">
                                                 Improved
                                             </p>
                                             <ul className="mt-2.5 list-disc space-y-1.5 pl-5 text-sm leading-relaxed text-muted-foreground">
@@ -110,7 +102,7 @@ telpora update`}
 
                                     {release.fixed.length > 0 ? (
                                         <div>
-                                            <p className="text-xs font-semibold uppercase tracking-wider text-foreground">
+                                            <p className="font-mono text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                                                 Fixed
                                             </p>
                                             <ul className="mt-2.5 list-disc space-y-1.5 pl-5 text-sm leading-relaxed text-muted-foreground">
@@ -127,7 +119,9 @@ telpora update`}
                         ))}
                     </div>
                 </div>
-            </section>
+            </MarketingPageHero>
+
+            <ClosingCtaBand />
         </MarketingLayout>
     );
 }

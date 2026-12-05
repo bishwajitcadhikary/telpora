@@ -64,7 +64,7 @@ export function TelporaMark({ className }: { className?: string }) {
     >
       <path
         d="M15 36 A17 17 0 0 1 49 36 Z M27.8 27.5 a4.2 4.2 0 1 0 8.4 0 a4.2 4.2 0 1 0 -8.4 0"
-        fill="var(--brand-accent)"
+        fill="var(--brand-lime, #c4e58a)"
         fillRule="evenodd"
       />
       <rect x="8" y="33.4" width="48" height="7.6" rx="3.8" fill="currentColor" />

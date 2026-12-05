@@ -2,15 +2,15 @@ use std::collections::HashMap;
 use std::path::Path;
 
 const ALLOWLIST: &[(&str, &str)] = &[
-    ("TELPORA_CONSOLE_URL", "https://telpora.frolax.agency"),
-    ("TELPORA_TUNNEL_DOMAIN", "telpora.qzz.io"),
+    ("TELPORA_CONSOLE_URL", "https://telpora.com"),
+    ("TELPORA_TUNNEL_DOMAIN", "tlpr.cc"),
     ("TELPORA_DEFAULT_REGION", "auto"),
     ("TELPORA_INSPECTOR_PORT", "4040"),
     ("TELPORA_MAX_LOGGED_REQUESTS", "500"),
     ("TELPORA_APP_NAME", "Telpora"),
     ("TELPORA_APP_IDENTIFIER", "agency.frolax.telpora.desktop"),
-    ("TELPORA_GITHUB_REPO", "bishwajitcadhikary/telpora"),
-    ("TELPORA_SUPPORT_EMAIL", "ops@frolax.agency"),
+    ("TELPORA_GITHUB_REPO", "telpora/telpora"),
+    ("TELPORA_SUPPORT_EMAIL", "support@telpora.com"),
 ];
 
 fn parse_env_file(path: &Path, out: &mut HashMap<String, String>) {

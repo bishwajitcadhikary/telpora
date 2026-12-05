@@ -4,15 +4,17 @@ import {
     Copy,
     FolderUp,
     LayoutDashboard,
+    LogIn,
     Plus,
     QrCode,
     RefreshCw,
     Square,
     Zap,
 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { QrModal } from '@/components/qr-modal';
+import { onDemoModeChange } from '@/lib/demo-mode';
 import { Badge } from '@telpora/ui/badge';
 import { Button } from '@telpora/ui/button';
 import { TelporaMark } from '@telpora/ui/app-shell';
@@ -37,6 +39,9 @@ import type { DiscoveredService, ManagedTunnelSnapshot } from '@/lib/types';
 
 export function TrayApp() {
     const [theme, setTheme] = useState<ThemeMode>('system');
+    const [authChecked, setAuthChecked] = useState(false);
+    const [isAuthenticated, setIsAuthenticated] = useState(false);
+    const isAuthenticatedRef = useRef(false);
     const [tunnels, setTunnels] = useState<ManagedTunnelSnapshot[]>([]);
     const [services, setServices] = useState<DiscoveredService[]>([]);
     const [regionBadge, setRegionBadge] = useState<string>('auto');
@@ -49,13 +54,34 @@ export function TrayApp() {
     const [statusNote, setStatusNote] = useState<string | null>(null);
 
     const refresh = useCallback(async () => {
+        let authed = isAuthenticatedRef.current;
         try {
-            const [t, s, cfg] = await Promise.all([tunnelsList(), servicesDiscover(), settingsGet()]);
-            setTunnels(t);
-            setServices(s);
+            const cfg = await settingsGet();
             setTheme(cfg.desktop.theme);
             applyTheme(cfg.desktop.theme);
             setRegionBadge(cfg.default_region);
+            authed = Boolean(cfg.has_auth_token);
+            isAuthenticatedRef.current = authed;
+            setIsAuthenticated(authed);
+        } catch {
+            // Keep prior auth state on transient read error
+        } finally {
+            setAuthChecked(true);
+        }
+
+        if (!authed) {
+            setTunnels([]);
+            setServices([]);
+            setUsageSummary(null);
+            setStatusNote(null);
+            setDraggingFolder(false);
+            return;
+        }
+
+        try {
+            const [t, s] = await Promise.all([tunnelsList(), servicesDiscover()]);
+            setTunnels(t);
+            setServices(s);
         } catch {
             // Keep prior state
         }
@@ -91,17 +117,51 @@ export function TrayApp() {
     useEffect(() => {
         void refresh();
         let unlistenTunnels: (() => void) | null = null;
+        let unlistenSettings: (() => void) | null = null;
+        let unlistenTrayOpened: (() => void) | null = null;
         let unlistenDrop: (() => void) | null = null;
 
         subscribeEvent<ManagedTunnelSnapshot[]>('tunnels://updated', (updated) => {
-            setTunnels(updated);
+            if (isAuthenticatedRef.current) {
+                setTunnels(updated);
+            }
         }).then((fn) => {
             unlistenTunnels = fn;
+        });
+
+        subscribeEvent('settings://updated', () => {
+            void refresh();
+        }).then((fn) => {
+            unlistenSettings = fn;
+        });
+
+        subscribeEvent('tray://opened', () => {
+            void refresh();
+        }).then((fn) => {
+            unlistenTrayOpened = fn;
+        });
+
+        const handleWindowFocus = () => {
+            void refresh();
+        };
+        const handleVisibilityChange = () => {
+            if (document.visibilityState === 'visible') {
+                void refresh();
+            }
+        };
+        window.addEventListener('focus', handleWindowFocus);
+        document.addEventListener('visibilitychange', handleVisibilityChange);
+        const unlistenDemo = onDemoModeChange(() => {
+            void refresh();
         });
 
         if (isTauriRuntime()) {
             getCurrentWebview()
                 .onDragDropEvent((event) => {
+                    if (!isAuthenticatedRef.current) {
+                        setDraggingFolder(false);
+                        return;
+                    }
                     if (event.payload.type === 'enter' || event.payload.type === 'over') {
                         setDraggingFolder(true);
                     } else if (event.payload.type === 'leave') {
@@ -121,7 +181,12 @@ export function TrayApp() {
 
         return () => {
             unlistenTunnels?.();
+            unlistenSettings?.();
+            unlistenTrayOpened?.();
             unlistenDrop?.();
+            unlistenDemo();
+            window.removeEventListener('focus', handleWindowFocus);
+            document.removeEventListener('visibilitychange', handleVisibilityChange);
         };
     }, [refresh]);
 
@@ -186,9 +251,11 @@ export function TrayApp() {
                 <div className="flex items-center gap-2.5">
                     <TelporaMark className="h-5 w-9" />
                     <span className="text-sm font-semibold tracking-tight">Telpora</span>
-                    <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
-                        {regionBadge}
-                    </span>
+                    {isAuthenticated && (
+                        <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
+                            {regionBadge}
+                        </span>
+                    )}
                 </div>
                 <div className="flex items-center gap-1">
                     <Button variant="ghost" size="icon-sm" onClick={() => void refresh()} title="Refresh">
@@ -200,8 +267,40 @@ export function TrayApp() {
                 </div>
             </div>
 
-            {/* Body */}
-            <div className="flex-1 space-y-3 overflow-y-auto px-3.5 pb-3">
+            {!authChecked ? (
+                <div className="flex flex-1 items-center justify-center px-4 text-xs text-muted-foreground">
+                    Checking session…
+                </div>
+            ) : !isAuthenticated ? (
+                <div className="flex flex-1 flex-col items-center justify-center px-5 pb-6 text-center">
+                    <div className="w-full rounded-2xl border border-border/60 bg-card px-5 py-7">
+                        <div className="mx-auto mb-4 flex size-12 items-center justify-center rounded-xl border border-border/60 bg-background">
+                            <TelporaMark className="h-6 w-10 text-foreground" />
+                        </div>
+                        <h2 className="text-sm font-semibold tracking-tight text-foreground">
+                            Sign in to Telpora
+                        </h2>
+                        <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
+                            Connect your account in Workbench to expose local services, manage tunnels, and inspect
+                            traffic.
+                        </p>
+                        <Button
+                            variant="default"
+                            size="sm"
+                            className="mt-5 w-full"
+                            onClick={() => void windowOpenWorkbench()}
+                        >
+                            <LogIn className="size-3.5" /> Sign in in Workbench
+                        </Button>
+                        <p className="mt-3 text-[11px] text-muted-foreground">
+                            Or run <code className="rounded bg-muted px-1 py-0.5 font-mono text-[10px]">telpora login</code> in terminal
+                        </p>
+                    </div>
+                </div>
+            ) : (
+                <>
+                    {/* Body */}
+                    <div className="flex-1 space-y-3 overflow-y-auto px-3.5 pb-3">
                 {statusNote && (
                     <div className="rounded-xl bg-card px-3 py-2 text-[11px] text-foreground">
                         {statusNote}
@@ -367,19 +466,21 @@ export function TrayApp() {
                     </div>
                 ) : (
                     <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                        <span>Local Runtime</span>
+                        <span>Connected</span>
                         <button
                             type="button"
                             onClick={() => void windowOpenWorkbench()}
                             className="cursor-pointer font-medium text-success hover:underline"
                         >
-                            Sign in →
+                            Open Workbench →
                         </button>
                     </div>
                 )}
             </div>
 
             <QrModal url={qrUrl} onClose={() => setQrUrl(null)} />
+                </>
+            )}
         </div>
     );
 }

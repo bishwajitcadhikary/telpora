@@ -2,7 +2,10 @@ import { Link } from '@inertiajs/react';
 import { ArrowRight, KeyRound, Lock, ShieldCheck } from 'lucide-react';
 
 import { PolicyPipelineDiagram } from '@/components/marketing/app-replicas/policy-pipeline-diagram';
+import { ClosingCtaBand } from '@/components/marketing/closing-cta-band';
+import { MarketingPageHero } from '@/components/marketing/marketing-page-hero';
 import { SeoHead } from '@/components/marketing/seo-head';
+import { SpotlightCard } from '@/components/marketing/spotlight-card';
 import { MarketingLayout } from '@/layouts/marketing-layout';
 
 interface SecurityPageProps {
@@ -38,6 +41,22 @@ export default function SecurityPage({
     appVersion,
     supportEmail,
 }: SecurityPageProps) {
+    const splitDomainCopy =
+        appHost === tunnelDomain ? (
+            <>
+                Account sessions pin to the Control Plane host (
+                <code className="font-mono text-sm text-foreground">{appHost}</code>) while production tunnels serve
+                from a separate wildcard domain over multiplexed WSS + Yamux wire protocol v{protocolVersion}.
+            </>
+        ) : (
+            <>
+                Account sessions remain strictly pinned to{' '}
+                <code className="font-mono text-sm text-foreground">{appHost}</code> while public tunnels serve from{' '}
+                <code className="font-mono text-sm text-foreground">*.{tunnelDomain}</code> over multiplexed WSS + Yamux
+                wire protocol v{protocolVersion}.
+            </>
+        );
+
     return (
         <MarketingLayout appVersion={appVersion}>
             <SeoHead
@@ -47,80 +66,68 @@ export default function SecurityPage({
                 appHost={appHost}
             />
 
-            <section className="pt-14 pb-20 sm:pt-20 sm:pb-28">
-                <div className="mx-auto max-w-6xl px-4 sm:px-6">
-                    <div className="max-w-3xl">
-                        <p className="text-xs font-medium uppercase tracking-[0.18em] text-muted-foreground">
-                            Security Architecture
-                        </p>
-                        <h1 className="mt-3 text-4xl font-semibold tracking-tight text-foreground sm:text-5xl">
-                            Isolated by design.
-                            <span className="block font-light text-muted-foreground">
-                                Verified at the edge before traffic reaches localhost.
-                            </span>
-                        </h1>
-                        <p className="mt-5 text-base leading-relaxed text-muted-foreground">
-                            Account sessions remain strictly pinned to{' '}
-                            <code className="font-mono text-sm text-foreground">{appHost}</code> while public tunnels
-                            serve from <code className="font-mono text-sm text-foreground">*.{tunnelDomain}</code> over
-                            multiplexed WSS + Yamux wire protocol v{protocolVersion}.
-                        </p>
-                    </div>
+            <MarketingPageHero
+                eyebrow="Security Architecture"
+                title="Isolated by design, verified at the edge."
+                description={splitDomainCopy}
+            >
+                <PolicyPipelineDiagram />
 
-                    <div className="mt-12">
-                        <PolicyPipelineDiagram />
-                    </div>
-
-                    <div className="mt-12 grid gap-5 md:grid-cols-3">
-                        {GUARANTEES.map((item) => {
-                            const Icon = item.icon;
-                            return (
-                                <div key={item.title} className="rounded-2xl border border-border bg-card p-6">
-                                    <Icon className="size-4 text-foreground" />
-                                    <h2 className="mt-4 text-base font-semibold text-foreground">{item.title}</h2>
-                                    <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{item.detail}</p>
-                                </div>
-                            );
-                        })}
-                    </div>
-
-                    <div className="mt-12 divide-y divide-border rounded-2xl border border-border bg-card px-6">
-                        {[
-                            {
-                                key: 'TOKEN TRANSPORT',
-                                value: 'Authorization: Bearer header only — API tokens are never accepted in WebSocket query strings.',
-                            },
-                            {
-                                key: 'LOCAL TRAFFIC PRIVACY',
-                                value: 'The embedded Local Web Inspector (:4040) runs purely in local memory. Request/response payloads are never stored on the Control Plane unless you explicitly enable Cloud Webhook Inbox on a reserved subdomain.',
-                            },
-                            {
-                                key: 'AI / MCP REDACTION',
-                                value: 'telpora mcp redacts Authorization, Cookie, Set-Cookie, and X-Api-Key headers automatically before returning traffic entries to AI coding agents.',
-                            },
-                            {
-                                key: 'RESPONSIBLE DISCLOSURE',
-                                value: `Report security vulnerabilities privately to ${supportEmail} or via GitHub Security Advisories.`,
-                            },
-                        ].map((row) => (
-                            <div key={row.key} className="grid gap-2 py-5 sm:grid-cols-12">
-                                <p className="font-mono text-xs text-muted-foreground sm:col-span-4">{row.key}</p>
-                                <p className="text-sm leading-relaxed text-foreground sm:col-span-8">{row.value}</p>
-                            </div>
-                        ))}
-                    </div>
-
-                    <div className="mt-10">
-                        <Link
-                            href="/docs/security/edge-policies"
-                            className="inline-flex items-center gap-1.5 text-sm font-medium text-foreground hover:opacity-70"
-                        >
-                            Read Edge Policy Pipeline documentation
-                            <ArrowRight className="size-4" />
-                        </Link>
-                    </div>
+                <div className="mt-10 grid gap-5 md:grid-cols-3">
+                    {GUARANTEES.map((item) => {
+                        const Icon = item.icon;
+                        return (
+                            <SpotlightCard
+                                key={item.title}
+                                tone="surface"
+                                className="rounded-2xl border border-border bg-card p-6"
+                            >
+                                <Icon className="size-4 text-brand-moss" />
+                                <h2 className="mt-4 text-base font-semibold text-foreground">{item.title}</h2>
+                                <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{item.detail}</p>
+                            </SpotlightCard>
+                        );
+                    })}
                 </div>
-            </section>
+
+                <div className="mt-10 divide-y divide-border rounded-2xl border border-border bg-card px-6">
+                    {[
+                        {
+                            key: 'TOKEN TRANSPORT',
+                            value: 'Authorization: Bearer header only — API tokens are never accepted in WebSocket query strings.',
+                        },
+                        {
+                            key: 'LOCAL TRAFFIC PRIVACY',
+                            value: 'The embedded Local Web Inspector (:4040) runs purely in local memory. Request/response payloads are never stored on the Control Plane unless you explicitly enable Cloud Webhook Inbox on a reserved subdomain.',
+                        },
+                        {
+                            key: 'AI / MCP REDACTION',
+                            value: 'telpora mcp redacts Authorization, Cookie, Set-Cookie, and X-Api-Key headers automatically before returning traffic entries to AI coding agents.',
+                        },
+                        {
+                            key: 'RESPONSIBLE DISCLOSURE',
+                            value: `Report security vulnerabilities privately to ${supportEmail} or via GitHub Security Advisories.`,
+                        },
+                    ].map((row) => (
+                        <div key={row.key} className="grid gap-2 py-5 sm:grid-cols-12">
+                            <p className="font-mono text-xs text-muted-foreground sm:col-span-4">{row.key}</p>
+                            <p className="text-sm leading-relaxed text-foreground sm:col-span-8">{row.value}</p>
+                        </div>
+                    ))}
+                </div>
+
+                <div className="mt-8">
+                    <Link
+                        href="/docs/security/edge-policies"
+                        className="inline-flex items-center gap-1.5 text-sm font-medium text-foreground hover:opacity-70"
+                    >
+                        Read Edge Policy Pipeline documentation
+                        <ArrowRight className="size-4" />
+                    </Link>
+                </div>
+            </MarketingPageHero>
+
+            <ClosingCtaBand secondaryHref="/docs/security/edge-policies" secondaryLabel="Security Docs" />
         </MarketingLayout>
     );
 }

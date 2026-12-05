@@ -34,7 +34,7 @@ interface DownloadSectionProps {
 }
 
 const DEFAULT_VERSION = '0.1.0-alpha.2';
-const HOMEBREW_TAP = 'bishwajitcadhikary/telpora';
+const HOMEBREW_TAP = 'telpora/telpora';
 const BREW_CLI_CMD = `brew install ${HOMEBREW_TAP}/telpora`;
 const BREW_CASK_CMD = `brew install --cask ${HOMEBREW_TAP}/telpora-desktop`;
 const CURL_INSTALL_CMD = `curl -fsSL https://raw.githubusercontent.com/${HOMEBREW_TAP}/main/infra/distribution/install.sh | sh`;
@@ -117,7 +117,9 @@ function CopyCommandBox({ label, command, note }: { label: string; command: stri
                     {copied ? 'Copied' : 'Copy'}
                 </button>
             </div>
-            <pre className="overflow-x-auto font-mono text-xs text-foreground">{command}</pre>
+            <pre className="whitespace-pre-wrap break-all font-mono text-xs leading-relaxed text-foreground">
+                {command}
+            </pre>
             {note ? <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">{note}</p> : null}
         </div>
     );
@@ -331,6 +333,7 @@ export function DownloadSection({ appVersion, compactHeader = false }: DownloadS
                                         <div className="inline-flex rounded-full border border-border bg-muted/50 p-0.5">
                                             <button
                                                 type="button"
+                                                aria-pressed={macArch === 'arm64'}
                                                 onClick={() => setMacArch('arm64')}
                                                 className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
                                                     macArch === 'arm64'
@@ -342,6 +345,7 @@ export function DownloadSection({ appVersion, compactHeader = false }: DownloadS
                                             </button>
                                             <button
                                                 type="button"
+                                                aria-pressed={macArch === 'x64'}
                                                 onClick={() => setMacArch('x64')}
                                                 className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
                                                     macArch === 'x64'
@@ -365,12 +369,6 @@ export function DownloadSection({ appVersion, compactHeader = false }: DownloadS
                                             <Download className="size-4" />
                                             Download {activeMacDmg.shortLabel} (.dmg)
                                         </Button>
-                                        <a
-                                            href={macArch === 'arm64' ? assets.macIntelDmg.href : assets.macArmDmg.href}
-                                            className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-                                        >
-                                            Switch to {macArch === 'arm64' ? 'Intel (.dmg)' : 'Apple Silicon (.dmg)'}
-                                        </a>
                                     </div>
                                     <p className="mt-2 font-mono text-[11px] text-muted-foreground">
                                         {activeMacDmg.filename}
@@ -385,15 +383,12 @@ export function DownloadSection({ appVersion, compactHeader = false }: DownloadS
                                     </div>
                                 </div>
 
-                                <div className="mt-5 rounded-xl border border-border bg-muted/35 p-3.5 text-xs leading-relaxed text-muted-foreground">
-                                    <p className="font-medium text-foreground">Direct .dmg Gatekeeper note</p>
-                                    <p className="mt-1">
-                                        Alpha builds are not yet Apple-notarized. If macOS reports the app as damaged
-                                        after dragging from the .dmg, run once in Terminal:
-                                    </p>
-                                    <code className="mt-1.5 inline-block rounded bg-background px-2 py-1 font-mono text-[11px] text-foreground">
-                                        {XATTR_FIX_CMD}
-                                    </code>
+                                <div className="mt-5 space-y-2.5">
+                                    <CopyCommandBox
+                                        label="Direct .dmg Gatekeeper note (Alpha unsigned)"
+                                        command={XATTR_FIX_CMD}
+                                        note="Run once in Terminal if macOS warns on an unnotarized alpha .dmg download."
+                                    />
                                 </div>
                             </div>
 
@@ -600,6 +595,7 @@ export function DownloadSection({ appVersion, compactHeader = false }: DownloadS
                                         <div className="inline-flex rounded-full border border-border bg-muted/50 p-0.5">
                                             <button
                                                 type="button"
+                                                aria-pressed={linuxArch === 'x64'}
                                                 onClick={() => setLinuxArch('x64')}
                                                 className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
                                                     linuxArch === 'x64'
@@ -611,6 +607,7 @@ export function DownloadSection({ appVersion, compactHeader = false }: DownloadS
                                             </button>
                                             <button
                                                 type="button"
+                                                aria-pressed={linuxArch === 'arm64'}
                                                 onClick={() => setLinuxArch('arm64')}
                                                 className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
                                                     linuxArch === 'arm64'

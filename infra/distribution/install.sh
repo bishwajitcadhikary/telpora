@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 set -eu
 
-REPO="${TELPORA_REPO:-bishwajitcadhikary/telpora}"
+REPO="${TELPORA_REPO:-telpora/telpora}"
 INSTALL_DIR="${TELPORA_INSTALL_DIR:-/usr/local/bin}"
 
 OS="$(uname -s | tr '[:upper:]' '[:lower:]')"

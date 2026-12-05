@@ -186,7 +186,7 @@ function buildSparklinePoints(values: number[]): string {
 }
 
 export function WorkbenchReplica({
-    tunnelDomain = 'telpora.qzz.io',
+    tunnelDomain = 'tlpr.cc',
     initialTab = 'overview',
     onEventFired,
 }: WorkbenchReplicaProps) {
@@ -355,34 +355,36 @@ export function WorkbenchReplica({
             className="relative overflow-hidden rounded-3xl border border-border bg-background shadow-[0_30px_80px_rgba(0,0,0,0.14)] dark:shadow-[0_36px_96px_rgba(0,0,0,0.72)]"
         >
             {/* 44px Borderless Desktop Titlebar */}
-            <div className="flex h-11 items-center justify-between border-b border-border/60 bg-background px-4">
-                <div className="flex items-center gap-3">
+            <div className="flex min-h-11 items-center justify-between gap-2 border-b border-border/60 bg-background px-3.5 py-2 sm:px-4">
+                <div className="hidden items-center gap-3 sm:flex">
                     <div className="flex items-center gap-1.5" aria-hidden="true">
                         <span className="size-2.5 rounded-full bg-foreground/15" />
                         <span className="size-2.5 rounded-full bg-foreground/15" />
                         <span className="size-2.5 rounded-full bg-foreground/15" />
                     </div>
-                    <div className="hidden items-center gap-1 text-muted-foreground/60 sm:flex" aria-hidden="true">
+                    <div className="flex items-center gap-1 text-muted-foreground/60" aria-hidden="true">
                         <ChevronLeft className="size-3.5" />
                         <ChevronRight className="size-3.5" />
                     </div>
                 </div>
 
-                <div className="flex items-center gap-2 font-mono text-[11px] text-muted-foreground">
-                    <span className="relative flex size-2 items-center justify-center">
+                <div className="flex min-w-0 items-center gap-2 font-mono text-[11px] text-muted-foreground">
+                    <span className="relative flex size-2 shrink-0 items-center justify-center">
                         {liveStreaming && !prefersReduced ? (
                             <span className="telpora-live-ring absolute inline-flex size-2 rounded-full bg-success-solid" />
                         ) : null}
                         <span className="relative inline-flex size-1.5 rounded-full bg-success-solid" />
                     </span>
-                    <span>telporad connected · eu-central · 18ms</span>
+                    <span className="truncate">
+                        <span className="hidden sm:inline">telporad connected · </span>eu-central · 18ms
+                    </span>
                 </div>
 
                 <button
                     type="button"
                     onClick={() => setLiveStreaming((prev) => !prev)}
                     aria-label={liveStreaming ? 'Pause live traffic simulation' : 'Resume live traffic simulation'}
-                    className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 font-mono text-[10px] text-muted-foreground transition-colors hover:text-foreground"
+                    className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border px-2.5 py-0.5 font-mono text-[10px] text-muted-foreground transition-colors hover:text-foreground"
                 >
                     {liveStreaming ? <Pause className="size-2.5" /> : <Play className="size-2.5" />}
                     {liveStreaming ? 'Live' : 'Paused'}
@@ -593,7 +595,6 @@ export function WorkbenchReplica({
                                             <motion.button
                                                 key={row.id}
                                                 type="button"
-                                                layout={!prefersReduced}
                                                 initial={idx === 0 && !prefersReduced ? { opacity: 0.3, y: -8 } : false}
                                                 animate={{ opacity: 1, y: 0 }}
                                                 transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}

@@ -1168,7 +1168,7 @@ pub fn rewrite_body_urls(body: &str, target: &LocalTarget, public_url: &str) -> 
         pairs.push((format!("http:\\/\\/{pub_authority}"), escaped_public.clone()));
     }
 
-    // Rewrite embedded local target URLs (e.g. http://kitchen.test -> https://kitchen.tpl.qd.je).
+    // Rewrite embedded local target URLs (e.g. http://kitchen.test -> https://kitchen.tlpr.cc).
     let mut local_authorities = vec![target.authority.clone()];
     if target.host != target.authority {
         local_authorities.push(target.host.clone());
@@ -1512,16 +1512,16 @@ mod tests {
         let target = LocalTarget::parse("http://kitchen.test", false).unwrap();
         let html = r#"
             <link rel="stylesheet" href="http://kitchen.test/build/assets/app.css" />
-            <script type="module" src="http://kitchen.tpl.qd.je/build/assets/app.js"></script>
-            <div data-page='{"url":"http:\/\/kitchen.test\/login","api":"http:\/\/kitchen.tpl.qd.je\/api"}'></div>
+            <script type="module" src="http://kitchen.tlpr.cc/build/assets/app.js"></script>
+            <div data-page='{"url":"http:\/\/kitchen.test\/login","api":"http:\/\/kitchen.tlpr.cc\/api"}'></div>
         "#;
-        let rewritten = rewrite_body_urls(html, &target, "https://kitchen.tpl.qd.je").expect("should rewrite");
-        assert!(rewritten.contains("https://kitchen.tpl.qd.je/build/assets/app.css"));
-        assert!(rewritten.contains("https://kitchen.tpl.qd.je/build/assets/app.js"));
-        assert!(rewritten.contains(r#"https:\/\/kitchen.tpl.qd.je\/login"#));
-        assert!(rewritten.contains(r#"https:\/\/kitchen.tpl.qd.je\/api"#));
+        let rewritten = rewrite_body_urls(html, &target, "https://kitchen.tlpr.cc").expect("should rewrite");
+        assert!(rewritten.contains("https://kitchen.tlpr.cc/build/assets/app.css"));
+        assert!(rewritten.contains("https://kitchen.tlpr.cc/build/assets/app.js"));
+        assert!(rewritten.contains(r#"https:\/\/kitchen.tlpr.cc\/login"#));
+        assert!(rewritten.contains(r#"https:\/\/kitchen.tlpr.cc\/api"#));
         assert!(!rewritten.contains("http://kitchen.test"));
-        assert!(!rewritten.contains("http://kitchen.tpl.qd.je"));
+        assert!(!rewritten.contains("http://kitchen.tlpr.cc"));
     }
 
     #[test]
@@ -1629,12 +1629,12 @@ mod tests {
     fn rewrites_same_tunnel_origin_referer_and_loopback_redirects() {
         let target = LocalTarget::parse("http://127.0.0.1:8000", false).unwrap();
         let mut req_headers = HeaderMap::new();
-        req_headers.insert(ORIGIN, HeaderValue::from_static("https://app.tpl.qd.je"));
+        req_headers.insert(ORIGIN, HeaderValue::from_static("https://app.tlpr.cc"));
         req_headers.insert(
             REFERER,
-            HeaderValue::from_static("https://app.tpl.qd.je/login?next=/dashboard"),
+            HeaderValue::from_static("https://app.tlpr.cc/login?next=/dashboard"),
         );
-        apply_request_rewrites_with_public_url(&target, &mut req_headers, Some("https://app.tpl.qd.je"));
+        apply_request_rewrites_with_public_url(&target, &mut req_headers, Some("https://app.tlpr.cc"));
         assert_eq!(req_headers.get(HOST).unwrap(), "127.0.0.1:8000");
         assert_eq!(req_headers.get(ORIGIN).unwrap(), "http://127.0.0.1:8000");
         assert_eq!(
@@ -1647,10 +1647,10 @@ mod tests {
             LOCATION,
             HeaderValue::from_static("http://localhost:8000/dashboard?ok=1"),
         );
-        apply_response_rewrites_with_public_url(&target, &mut resp_headers, Some("https://app.tpl.qd.je"));
+        apply_response_rewrites_with_public_url(&target, &mut resp_headers, Some("https://app.tlpr.cc"));
         assert_eq!(
             resp_headers.get(LOCATION).unwrap(),
-            "https://app.tpl.qd.je/dashboard?ok=1"
+            "https://app.tlpr.cc/dashboard?ok=1"
         );
     }
 }

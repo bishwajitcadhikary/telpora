@@ -514,7 +514,7 @@ jobs:
           ARM64_DMG_SHA="$(sha256sum "$ARM64_DMG" | awk '{print $1}')"
           X64_DMG_SHA="$(sha256sum "$X64_DMG" | awk '{print $1}')"
 
-          sed -e "s|bishwajitcadhikary/telpora|${GITHUB_REPOSITORY}|g" \
+          sed -e "s|telpora/telpora|${GITHUB_REPOSITORY}|g" \
               -e "s|version \".*\"|version \"${VERSION}\"|" \
               -e "s|REPLACE_WITH_ARM64_MACOS_SHA256|${ARM64_MAC_CLI}|" \
               -e "s|REPLACE_WITH_X86_64_MACOS_SHA256|${X64_MAC_CLI}|" \
@@ -522,7 +522,7 @@ jobs:
               -e "s|REPLACE_WITH_X86_64_LINUX_SHA256|${X64_LINUX_CLI}|" \
               infra/distribution/homebrew-telpora.rb > dist/telpora.rb
 
-          sed -e "s|bishwajitcadhikary/telpora|${GITHUB_REPOSITORY}|g" \
+          sed -e "s|telpora/telpora|${GITHUB_REPOSITORY}|g" \
               -e "s|version \".*\"|version \"${VERSION}\"|" \
               -e "s|REPLACE_WITH_ARM64_DMG_SHA256|${ARM64_DMG_SHA}|" \
               -e "s|REPLACE_WITH_X64_DMG_SHA256|${X64_DMG_SHA}|" \

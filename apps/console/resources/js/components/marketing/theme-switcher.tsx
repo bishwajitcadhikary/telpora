@@ -22,7 +22,7 @@ export function ThemeSwitcher({ className }: { className?: string }) {
                         type="button"
                         aria-label={`Color theme (${mode})`}
                         title={`Theme: ${mode}`}
-                        className={`inline-flex size-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${className ?? ''}`}
+                        className={`inline-flex size-10 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${className ?? ''}`}
                     >
                         <ActiveIcon className="size-4" />
                     </button>

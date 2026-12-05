@@ -26,6 +26,10 @@
     --warning: #d97706;
     --brand-accent: #18181b;
     --brand-accent-foreground: #ffffff;
+    --brand-lime: hsl(82 64% 72%);
+    --brand-lime-foreground: #12180b;
+    --brand-moss: #3a6116;
+    --brand-accent-soft: rgba(196, 229, 138, 0.28);
     --border: rgba(0, 0, 0, 0.08);
     --input: #f2f2f2;
     --ring: rgba(0, 0, 0, 0.22);
@@ -69,6 +73,10 @@
     --warning: hsl(40 78% 63%);
     --brand-accent: hsl(82 64% 72%);
     --brand-accent-foreground: #12180b;
+    --brand-lime: hsl(82 64% 72%);
+    --brand-lime-foreground: #12180b;
+    --brand-moss: hsl(82 64% 72%);
+    --brand-accent-soft: rgba(196, 229, 138, 0.14);
     --border: rgba(255, 255, 255, 0.075);
     --input: #101010;
     --ring: rgba(255, 255, 255, 0.22);

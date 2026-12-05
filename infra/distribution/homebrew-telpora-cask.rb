@@ -5,10 +5,10 @@ cask "telpora-desktop" do
   sha256 arm:   "REPLACE_WITH_ARM64_DMG_SHA256",
          intel: "REPLACE_WITH_X64_DMG_SHA256"
 
-  url "https://github.com/bishwajitcadhikary/telpora/releases/download/v#{version}/Telpora_#{version}_#{arch}.dmg"
+  url "https://github.com/telpora/telpora/releases/download/v#{version}/Telpora_#{version}_#{arch}.dmg"
   name "Telpora"
   desc "Cross-platform tunneling workbench, local web inspector, and menu bar companion"
-  homepage "https://telpora.frolax.agency"
+  homepage "https://telpora.com"
 
   livecheck do
     url :url

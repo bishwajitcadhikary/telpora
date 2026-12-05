@@ -13,12 +13,8 @@ import { BrandIcon, type BrandIconName } from '@/components/marketing/brand-icon
 import { CloudMeshEmblem, LocalDaemonMcpEmblem, SelfHostedEdgeEmblem } from '@/components/marketing/editorial-icons';
 import { HeroSignalCanvas } from '@/components/marketing/hero-signal-canvas';
 import { MetricStrip } from '@/components/marketing/metric-strip';
-import {
-    BrandMarquee,
-    HeroMaskLine,
-    HeroSettle,
-    WordHighlightStatement,
-} from '@/components/marketing/motion-primitives';
+import { BrandMarquee, HeroMaskLine, HeroSettle } from '@/components/marketing/motion-primitives';
+import { QuickInstallBar } from '@/components/marketing/quick-install-bar';
 import { SeoHead } from '@/components/marketing/seo-head';
 import { SpotlightCard } from '@/components/marketing/spotlight-card';
 import { MarketingLayout } from '@/layouts/marketing-layout';
@@ -136,15 +132,19 @@ const HOME_COMPARE_ROWS: Array<{
         feature: 'Self-Hostable Rust Edge (Caddy + Redis)',
         telpora: 'FSL-1.1-Apache-2.0',
         ngrok: false,
-        cloudflare: 'Requires CF DNS',
+        cloudflare: false,
         expose: 'PHP server',
     },
 ];
 
-function renderCompareCell(value: boolean | string) {
+function renderCompareCell(value: boolean | string, emphasize = false) {
     if (value === true) return <Check className="mx-auto size-4 text-success" aria-label="Supported" />;
     if (value === false) return <Minus className="mx-auto size-4 text-muted-foreground/45" aria-label="Not included" />;
-    return <span className="text-xs text-muted-foreground">{value}</span>;
+    return (
+        <span className={`text-xs ${emphasize ? 'font-semibold text-foreground' : 'text-muted-foreground'}`}>
+            {value}
+        </span>
+    );
 }
 
 export default function Welcome({
@@ -158,10 +158,13 @@ export default function Welcome({
     const filteredCatalog =
         catalogFilter === 'all' ? CATALOG_ITEMS : CATALOG_ITEMS.filter((item) => item.kind === catalogFilter);
 
+    const cookieIsolationDisplay =
+        appHost === tunnelDomain ? `Split hosts enforced (${appHost} ≠ *.tunnels)` : `${appHost} / *.${tunnelDomain}`;
+
     return (
         <MarketingLayout appVersion={appVersion}>
             <SeoHead
-                title="Telpora — Expose anything. Inspect everything."
+                title="Telpora — Rust localhost tunnels with live traffic inspection"
                 description="Multiplexed Rust tunneling for local HTTP, WebSockets, SSE, TCP, and MCP servers with a native Desktop Workbench, live breakpoints, offline webhook inbox, and self-hostable edge."
                 path="/"
                 appHost={appHost}
@@ -176,28 +179,23 @@ export default function Welcome({
                 }}
             />
 
-            {/* 1. Choreographed Hero + Live Signal Canvas + Official Brand Marquee + 3D Scroll Triptych */}
-            <section className="telpora-hero-ambient relative overflow-x-clip pt-14 pb-20 sm:pt-22 sm:pb-28">
+            {/* 1. Focused Hero + Instant Quick-Install + Full Workbench Preview + Brand Marquee */}
+            <section className="telpora-hero-ambient relative overflow-x-clip pt-10 pb-14 sm:pt-14 sm:pb-20">
                 <HeroSignalCanvas />
 
                 <div className="relative z-10 mx-auto max-w-6xl px-4 sm:px-6">
                     <div className="mx-auto max-w-4xl text-center">
-                        <h1 className="text-5xl font-semibold tracking-[-0.04em] text-foreground sm:text-7xl sm:leading-[1.03]">
-                            <HeroMaskLine delay={0}>Expose anything.</HeroMaskLine>
-                            <HeroMaskLine delay={0.09} className="font-light text-muted-foreground">
-                                Inspect everything.
-                            </HeroMaskLine>
+                        <h1 className="text-4xl font-semibold tracking-[-0.04em] text-foreground sm:text-6xl sm:leading-[1.04]">
+                            <HeroMaskLine delay={0}>Rust localhost tunnels with live traffic inspection.</HeroMaskLine>
                         </h1>
 
-                        <HeroSettle delay={0.22}>
-                            <p className="mx-auto mt-6 max-w-2xl text-base leading-relaxed text-muted-foreground sm:text-lg">
-                                Multiplexed Rust tunneling for local HTTP, WebSockets, SSE, TCP, and MCP servers —
-                                paired with a native Desktop Workbench, live breakpoints, and offline webhook capture.
+                        <HeroSettle delay={0.06}>
+                            <p className="mx-auto mt-4 max-w-2xl text-base leading-relaxed text-muted-foreground sm:text-lg">
+                                Expose local HTTP, WebSockets, SSE, TCP, and MCP servers over one multiplexed TLS socket
+                                — inspect payloads, pause on breakpoints, and capture offline webhooks.
                             </p>
-                        </HeroSettle>
 
-                        <HeroSettle delay={0.3}>
-                            <div className="mt-8 flex flex-wrap items-center justify-center gap-4">
+                            <div className="mt-6 flex flex-wrap items-center justify-center gap-4">
                                 <Button size="lg" nativeButton={false} render={<Link href="/download" />}>
                                     <Download className="size-4" />
                                     Download Telpora
@@ -206,40 +204,41 @@ export default function Welcome({
                                     href="/docs/getting-started/quickstart"
                                     className="group inline-flex items-center gap-1.5 px-2 py-2 text-sm font-medium text-foreground transition-opacity hover:opacity-75"
                                 >
-                                    Read the docs
+                                    Read Quickstart
                                     <ArrowRight className="size-4 transition-transform duration-150 group-hover:translate-x-1" />
                                 </Link>
                             </div>
 
-                            <p className="mt-4 font-mono text-xs text-muted-foreground">
+                            <QuickInstallBar />
+
+                            <p className="mt-3 font-mono text-xs text-muted-foreground">
                                 FSL-1.1-Apache-2.0 · macOS, Windows, Linux · v{appVersion}
                             </p>
                         </HeroSettle>
                     </div>
 
-                    {/* Smooth Edge-Faded Marquee with Official Brand Marks */}
-                    <div className="mt-14 border-y border-border/60 py-2">
+                    {/* Centered Interactive Desktop Workbench Replica */}
+                    <HeroTriptych tunnelDomain={tunnelDomain} />
+
+                    {/* Official Ecosystem Marquee Docked Below Product Frame */}
+                    <div className="mt-10 border-t border-border/60 pt-2">
                         <BrandMarquee />
                     </div>
-
-                    {/* Layered 3-Panel Hero Triptych with Live Interactive Workbench Sandbox */}
-                    <HeroTriptych tunnelDomain={tunnelDomain} />
                 </div>
             </section>
 
-            {/* 2. Architectural Rolling Odometer Metric Strip */}
+            {/* 2. Symmetrical 4-Column Metric Strip */}
             <MetricStrip />
 
-            {/* 3. Full-Bleed Obsidian Band — Spotlight Living Bento Visuals & Animated Yamux Diagram */}
-            <section className="bg-[#0a0a0a] py-22 text-white sm:py-30 dark:border-y dark:border-border dark:bg-[#0d0d0d]">
+            {/* 3. Full-Bleed Obsidian Band — Core Architecture & Interactive Capabilities */}
+            <section className="bg-[#0a0a0a] py-20 text-white sm:py-26 dark:border-y dark:border-border dark:bg-[#0d0d0d]">
                 <div className="mx-auto max-w-6xl px-4 sm:px-6">
-                    <div className="mb-12 max-w-2xl">
-                        <p className="font-mono text-xs uppercase tracking-[0.2em] text-white/45">
+                    <div className="mb-10 max-w-2xl">
+                        <p className="font-mono text-xs uppercase tracking-[0.2em] text-[#c4e58a]">
                             One Engine, Three Surfaces
                         </p>
                         <h2 className="mt-3 text-3xl font-semibold tracking-tight text-white sm:text-5xl sm:leading-[1.08]">
-                            Tunnels, inspection, and security.
-                            <span className="block font-light text-white/50">Built live into one Rust binary.</span>
+                            Tunnels, inspection, and replay in one Rust binary.
                         </h2>
                     </div>
 
@@ -247,16 +246,13 @@ export default function Welcome({
                 </div>
             </section>
 
-            {/* 4. Sticky 4-Chapter Interactive Scroll Storytelling & Policy Packet Gauntlet */}
-            <section className="py-22 sm:py-30">
+            {/* 4. Interactive Deep-Dive Chapters (CLI, Canonical Edge Pipeline, Secret-Redacted MCP) */}
+            <section className="py-20 sm:py-26">
                 <div className="mx-auto max-w-6xl px-4 sm:px-6">
                     <div className="max-w-2xl">
-                        <p className="font-mono text-xs uppercase tracking-[0.2em] text-muted-foreground">
-                            How it works
-                        </p>
+                        <p className="font-mono text-xs uppercase tracking-[0.2em] text-brand-moss">How it works</p>
                         <h2 className="mt-3 text-3xl font-semibold tracking-tight text-foreground sm:text-5xl sm:leading-[1.08]">
-                            From localhost to live HTTPS,
-                            <span className="block font-light text-muted-foreground">on your terms.</span>
+                            From localhost to live HTTPS with edge verification.
                         </h2>
                     </div>
 
@@ -264,47 +260,37 @@ export default function Welcome({
                 </div>
             </section>
 
-            {/* 5. Scroll-Lit Editorial Type Statement Moment */}
-            <WordHighlightStatement
-                eyebrow="Local-First Philosophy"
-                statement="Your local traffic belongs on your machine. Multiplexed tunnels, live breakpoints, replay diffs, and secret-redacted MCP inspection — compiled into one native Rust binary you can self-host anywhere."
-            />
-
-            {/* 6. Global Multi-Region Edge Map + Zero-Downtime Drain Simulator + 3 Deployment Models */}
-            <section className="border-t border-border py-22 sm:py-30">
+            {/* 5. Global Edge Simulation + 3 Deployment Models */}
+            <section className="border-t border-border py-20 sm:py-26">
                 <div className="mx-auto max-w-6xl px-4 sm:px-6">
                     <div className="max-w-2xl">
-                        <p className="font-mono text-xs uppercase tracking-[0.2em] text-muted-foreground">
+                        <p className="font-mono text-xs uppercase tracking-[0.2em] text-brand-moss">
                             Global Edge &amp; Deployment
                         </p>
                         <h2 className="mt-3 text-3xl font-semibold tracking-tight text-foreground sm:text-5xl sm:leading-[1.08]">
-                            Cloud when you want speed.
-                            <span className="block font-light text-muted-foreground">
-                                Self-hosted when you need control.
-                            </span>
+                            Run on Telpora Cloud or self-host the entire stack.
                         </h2>
                     </div>
 
-                    {/* Interactive Dot-Matrix Multi-Region Edge Network Map + SIGTERM Drain */}
-                    <div className="mt-12">
+                    <div className="mt-10">
                         <EdgeNetworkMap tunnelDomain={tunnelDomain} />
                     </div>
 
                     <div className="mt-6 grid gap-5 lg:grid-cols-3">
-                        <SpotlightCard tone="surface" className="m-card-lift rounded-3xl border border-border bg-card">
-                            <Link href="/pricing" className="group flex h-full flex-col justify-between p-8">
+                        <SpotlightCard tone="surface" className="m-card-lift rounded-2xl border border-border bg-card">
+                            <Link href="/pricing" className="group flex h-full flex-col justify-between p-7">
                                 <div>
                                     <div className="flex items-start justify-between gap-4">
                                         <CloudMeshEmblem />
                                         <p className="font-mono text-xs text-muted-foreground">01</p>
                                     </div>
-                                    <h3 className="mt-6 text-xl font-semibold text-foreground">Telpora Cloud</h3>
-                                    <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
+                                    <h3 className="mt-5 text-xl font-semibold text-foreground">Telpora Cloud</h3>
+                                    <p className="mt-2.5 text-sm leading-relaxed text-muted-foreground">
                                         Sign in with device flow, claim reserved subdomains, attach custom domains with
                                         automatic TLS, and queue offline webhooks with zero infrastructure setup.
                                     </p>
                                 </div>
-                                <span className="mt-8 inline-flex items-center gap-1.5 text-sm font-medium text-foreground">
+                                <span className="mt-7 inline-flex items-center gap-1.5 text-sm font-medium text-foreground">
                                     See plans &amp; quotas
                                     <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" />
                                 </span>
@@ -313,48 +299,48 @@ export default function Welcome({
 
                         <SpotlightCard
                             tone="obsidian"
-                            className="m-card-lift rounded-3xl bg-[#101010] text-white dark:border dark:border-foreground/20 dark:bg-card dark:text-foreground"
+                            className="m-card-lift rounded-2xl bg-[#101010] text-white dark:border dark:border-foreground/20 dark:bg-card dark:text-foreground"
                         >
                             <Link
                                 href="/docs/self-hosting/deployment"
-                                className="group flex h-full flex-col justify-between p-8"
+                                className="group flex h-full flex-col justify-between p-7"
                             >
                                 <div>
                                     <div className="flex items-start justify-between gap-4">
                                         <SelfHostedEdgeEmblem />
-                                        <p className="font-mono text-xs text-white/50 dark:text-muted-foreground">02</p>
+                                        <p className="font-mono text-xs text-white/60 dark:text-muted-foreground">02</p>
                                     </div>
-                                    <h3 className="mt-6 text-xl font-semibold">Self-Hosted Rust Edge</h3>
-                                    <p className="mt-3 text-sm leading-relaxed text-white/70 dark:text-muted-foreground">
+                                    <h3 className="mt-5 text-xl font-semibold">Self-Hosted Rust Edge</h3>
+                                    <p className="mt-2.5 text-sm leading-relaxed text-white/75 dark:text-muted-foreground">
                                         Run a single-node binary with embedded edge on any VPS, or scale standalone{' '}
                                         <code className="font-mono text-xs">telpora-edge</code> nodes across regions
                                         with automatic wildcard TLS.
                                     </p>
                                 </div>
-                                <span className="mt-8 inline-flex items-center gap-1.5 text-sm font-medium text-[#c4e58a] dark:text-foreground">
+                                <span className="mt-7 inline-flex items-center gap-1.5 text-sm font-medium text-[#c4e58a] dark:text-foreground">
                                     Read deployment runbook
                                     <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" />
                                 </span>
                             </Link>
                         </SpotlightCard>
 
-                        <SpotlightCard tone="surface" className="m-card-lift rounded-3xl border border-border bg-card">
-                            <Link href="/docs/ai/mcp-server" className="group flex h-full flex-col justify-between p-8">
+                        <SpotlightCard tone="surface" className="m-card-lift rounded-2xl border border-border bg-card">
+                            <Link href="/docs/ai/mcp-server" className="group flex h-full flex-col justify-between p-7">
                                 <div>
                                     <div className="flex items-start justify-between gap-4">
                                         <LocalDaemonMcpEmblem />
                                         <p className="font-mono text-xs text-muted-foreground">03</p>
                                     </div>
-                                    <h3 className="mt-6 text-xl font-semibold text-foreground">
+                                    <h3 className="mt-5 text-xl font-semibold text-foreground">
                                         Local Daemon &amp; MCP
                                     </h3>
-                                    <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
+                                    <p className="mt-2.5 text-sm leading-relaxed text-muted-foreground">
                                         The unified <code className="font-mono text-xs text-foreground">telporad</code>{' '}
                                         daemon shares state across CLI, Desktop App, Local Inspector, and your AI coding
                                         agents — keeping traffic bodies strictly on localhost.
                                     </p>
                                 </div>
-                                <span className="mt-8 inline-flex items-center gap-1.5 text-sm font-medium text-foreground">
+                                <span className="mt-7 inline-flex items-center gap-1.5 text-sm font-medium text-foreground">
                                     Configure MCP tools
                                     <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" />
                                 </span>
@@ -364,17 +350,16 @@ export default function Welcome({
                 </div>
             </section>
 
-            {/* 7. 14 Built-In Decoders & Runtimes with Official Brand Marks + Spotlight Cards */}
-            <section className="border-t border-border py-22 sm:py-30">
+            {/* 6. 14 Built-In Decoders & Native Menu Bar Tray */}
+            <section className="border-t border-border py-20 sm:py-26">
                 <div className="mx-auto max-w-6xl px-4 sm:px-6">
                     <div className="grid gap-10 lg:grid-cols-12">
                         <div className="space-y-5 lg:sticky lg:top-24 lg:col-span-4 lg:self-start">
-                            <p className="font-mono text-xs uppercase tracking-[0.2em] text-muted-foreground">
+                            <p className="font-mono text-xs uppercase tracking-[0.2em] text-brand-moss">
                                 Protocol Intelligence
                             </p>
                             <h2 className="text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
-                                14 built-in decoders.
-                                <span className="block font-light text-muted-foreground">Extendable with TOML.</span>
+                                14 built-in decoders, extendable with TOML.
                             </h2>
                             <p className="text-sm leading-relaxed text-muted-foreground">
                                 Every webhook and AI stream decodes structured summaries automatically. Drop any
@@ -392,7 +377,11 @@ export default function Welcome({
                         </div>
 
                         <div className="space-y-5 lg:col-span-8">
-                            <div className="flex flex-wrap gap-1.5">
+                            <div
+                                role="tablist"
+                                aria-label="Filter protocol decoders"
+                                className="flex flex-wrap gap-1.5"
+                            >
                                 {(
                                     [
                                         ['all', 'All (18)'],
@@ -406,6 +395,8 @@ export default function Welcome({
                                         <button
                                             key={key}
                                             type="button"
+                                            role="tab"
+                                            aria-selected={active}
                                             onClick={() => setCatalogFilter(key)}
                                             className={`relative rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors ${
                                                 active
@@ -458,23 +449,16 @@ export default function Welcome({
                             </div>
                         </div>
                     </div>
-                </div>
-            </section>
 
-            {/* 8. Native Menu Bar Tray Showcase */}
-            <section className="border-t border-border py-22 sm:py-30">
-                <div className="mx-auto max-w-6xl px-4 sm:px-6">
-                    <div className="grid items-center gap-12 lg:grid-cols-12">
-                        <div className="space-y-5 lg:col-span-6">
-                            <p className="font-mono text-xs uppercase tracking-[0.2em] text-muted-foreground">
+                    {/* Menu Bar Tray Spotlight Strip */}
+                    <div className="mt-16 grid items-center gap-10 rounded-2xl border border-border bg-card p-6 sm:p-10 lg:grid-cols-12">
+                        <div className="space-y-4 lg:col-span-6">
+                            <p className="font-mono text-xs uppercase tracking-[0.2em] text-brand-moss">
                                 Desktop Workbench &amp; Tray
                             </p>
-                            <h2 className="text-3xl font-semibold tracking-tight text-foreground sm:text-5xl sm:leading-[1.08]">
-                                One click from your menu bar.
-                                <span className="block font-light text-muted-foreground">
-                                    Synced with every terminal session.
-                                </span>
-                            </h2>
+                            <h3 className="text-2xl font-semibold tracking-tight text-foreground sm:text-4xl sm:leading-[1.1]">
+                                One click from your menu bar, synced with every terminal session.
+                            </h3>
                             <p className="text-sm leading-relaxed text-muted-foreground sm:text-base">
                                 Start a tunnel in your terminal and watch it appear live in the native Tauri Desktop App
                                 — or drag any build folder onto the Menu Bar Tray to publish a temporary preview with QR
@@ -483,7 +467,7 @@ export default function Welcome({
                             <div className="flex flex-wrap items-center gap-4 pt-1">
                                 <Button size="lg" nativeButton={false} render={<Link href="/download" />}>
                                     <Download className="size-4" />
-                                    Get Desktop App
+                                    Download Telpora
                                 </Button>
                                 <Link
                                     href="/docs/desktop/workbench"
@@ -496,7 +480,7 @@ export default function Welcome({
                         </div>
 
                         <div className="lg:col-span-6">
-                            <div className="telpora-hero-ambient relative overflow-hidden rounded-3xl border border-border bg-card/50 p-8 sm:p-12">
+                            <div className="telpora-hero-ambient relative overflow-hidden rounded-2xl border border-border bg-background/60 p-6 sm:p-8">
                                 <TrayReplica tunnelDomain={tunnelDomain} />
                             </div>
                         </div>
@@ -504,17 +488,14 @@ export default function Welcome({
                 </div>
             </section>
 
-            {/* 9. Comparison Summary Table */}
-            <section className="border-t border-border py-22 sm:py-30">
+            {/* 7. Side-by-Side Comparison + Source-Available Architecture Specs & Final CTA */}
+            <section className="border-t border-border py-20 sm:py-26">
                 <div className="mx-auto max-w-6xl px-4 sm:px-6">
                     <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
                         <div className="max-w-2xl">
-                            <p className="font-mono text-xs uppercase tracking-[0.2em] text-muted-foreground">
-                                Side by side
-                            </p>
+                            <p className="font-mono text-xs uppercase tracking-[0.2em] text-brand-moss">Side by side</p>
                             <h2 className="mt-3 text-3xl font-semibold tracking-tight text-foreground sm:text-5xl sm:leading-[1.08]">
-                                Where Telpora is
-                                <span className="block font-light text-muted-foreground">genuinely different.</span>
+                                Built for debugging depth, not just port forwarding.
                             </h2>
                         </div>
                         <Link
@@ -526,12 +507,12 @@ export default function Welcome({
                         </Link>
                     </div>
 
-                    <div className="mt-10 overflow-x-auto rounded-3xl border border-border bg-card">
+                    <div className="mt-10 overflow-x-auto rounded-2xl border border-border bg-card">
                         <table className="w-full min-w-[640px] border-collapse text-left text-sm">
                             <thead>
                                 <tr className="border-b border-border text-xs">
                                     <th className="px-5 py-4 font-medium text-muted-foreground">Capability</th>
-                                    <th className="bg-muted/55 px-5 py-4 text-center font-semibold text-foreground">
+                                    <th className="bg-brand-accent-soft px-5 py-4 text-center font-semibold text-foreground">
                                         Telpora
                                     </th>
                                     <th className="px-5 py-4 text-center font-medium text-muted-foreground">ngrok</th>
@@ -545,8 +526,8 @@ export default function Welcome({
                                 {HOME_COMPARE_ROWS.map((row) => (
                                     <tr key={row.feature} className="transition-colors hover:bg-muted/25">
                                         <td className="px-5 py-4 text-sm font-medium text-foreground">{row.feature}</td>
-                                        <td className="bg-muted/35 px-5 py-4 text-center font-medium text-foreground">
-                                            {renderCompareCell(row.telpora)}
+                                        <td className="bg-brand-accent-soft/45 px-5 py-4 text-center font-medium text-foreground">
+                                            {renderCompareCell(row.telpora, true)}
                                         </td>
                                         <td className="px-5 py-4 text-center">{renderCompareCell(row.ngrok)}</td>
                                         <td className="px-5 py-4 text-center">{renderCompareCell(row.cloudflare)}</td>
@@ -556,96 +537,87 @@ export default function Welcome({
                             </tbody>
                         </table>
                     </div>
-                </div>
-            </section>
 
-            {/* 10. Source-Available & Architecture Spec Strip */}
-            <section className="border-t border-border py-22 sm:py-30">
-                <div className="mx-auto max-w-6xl px-4 sm:px-6">
-                    <div className="grid items-start gap-10 lg:grid-cols-12">
-                        <div className="space-y-6 lg:col-span-5">
+                    {/* Source-Available Spec Strip & Closing Action */}
+                    <div className="mt-12 grid items-stretch gap-6 lg:grid-cols-12">
+                        <SpotlightCard
+                            tone="obsidian"
+                            className="flex flex-col justify-between rounded-2xl bg-[#101010] p-7 text-white lg:col-span-5 dark:border dark:border-border dark:bg-card dark:text-foreground"
+                        >
                             <div>
-                                <p className="font-mono text-xs uppercase tracking-[0.2em] text-muted-foreground">
-                                    Source-Available
-                                </p>
-                                <h2 className="mt-3 text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
-                                    Yours to inspect,
-                                    <span className="block font-light text-muted-foreground">run, and self-host.</span>
-                                </h2>
-                            </div>
-
-                            <SpotlightCard
-                                tone="obsidian"
-                                className="rounded-3xl bg-[#101010] p-7 text-white dark:border dark:border-border dark:bg-card dark:text-foreground"
-                            >
-                                <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-white/50 dark:text-muted-foreground">
-                                    Licensed Under
+                                <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-white/60 dark:text-muted-foreground">
+                                    Source-Available License
                                 </p>
                                 <p className="mt-2 font-mono text-2xl font-semibold">FSL-1.1-Apache-2.0</p>
-                                <p className="mt-3 text-xs leading-relaxed text-white/70 dark:text-muted-foreground">
+                                <p className="mt-3 text-xs leading-relaxed text-white/75 dark:text-muted-foreground">
                                     Read every line of the Rust control plane, edge router, CLI, and Desktop app.
                                     Self-host freely for your team; each release converts permanently to Apache 2.0
                                     after two years.
                                 </p>
-                                <Link
-                                    href="/license"
-                                    className="group mt-5 inline-flex items-center gap-1.5 text-xs font-medium text-[#c4e58a] dark:text-foreground"
-                                >
-                                    License summary
-                                    <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-1" />
-                                </Link>
-                            </SpotlightCard>
-                        </div>
+                            </div>
+                            <Link
+                                href="/license"
+                                className="group mt-6 inline-flex items-center gap-1.5 text-xs font-medium text-[#c4e58a] dark:text-foreground"
+                            >
+                                License summary
+                                <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-1" />
+                            </Link>
+                        </SpotlightCard>
 
-                        <div className="divide-y divide-border lg:col-span-7">
-                            {[
-                                {
-                                    label: 'WIRE PROTOCOL',
-                                    value: `Telpora Binary v${protocolVersion} (Yamux over WSS)`,
-                                    detail: 'Single outbound TLS connection per daemon, zero inbound firewall rules.',
-                                },
-                                {
-                                    label: 'COOKIE ISOLATION',
-                                    value: `${appHost} / *.${tunnelDomain}`,
-                                    detail: 'Control plane session cookies never cross onto public tunnel subdomains.',
-                                },
-                                {
-                                    label: 'LOCAL PRIVACY',
-                                    value: 'Inspector stays 100% on 127.0.0.1:4040',
-                                    detail: 'Request and response bodies stay in local memory unless Cloud Webhook Inbox is enabled.',
-                                },
-                                {
-                                    label: 'DISTRIBUTION',
-                                    value: 'Homebrew Tap, Static Binaries & Prebuilt Docker',
-                                    detail: 'Verified with deterministic SHA256SUMS.txt on every GitHub Release.',
-                                },
-                            ].map((spec) => (
-                                <div key={spec.label} className="grid gap-2 py-5 sm:grid-cols-12">
-                                    <p className="font-mono text-xs text-muted-foreground sm:col-span-4">
-                                        {spec.label}
-                                    </p>
-                                    <div className="sm:col-span-8">
-                                        <p className="text-sm font-semibold text-foreground">{spec.value}</p>
-                                        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                                            {spec.detail}
+                        <div className="flex flex-col justify-between rounded-2xl border border-border bg-card p-7 lg:col-span-7">
+                            <div className="grid gap-4 sm:grid-cols-2">
+                                {[
+                                    {
+                                        label: 'WIRE PROTOCOL',
+                                        value: `Binary v${protocolVersion} (Yamux over WSS)`,
+                                    },
+                                    {
+                                        label: 'COOKIE ISOLATION',
+                                        value: cookieIsolationDisplay,
+                                    },
+                                    {
+                                        label: 'LOCAL PRIVACY',
+                                        value: 'Inspector stays 100% on 127.0.0.1:4040',
+                                    },
+                                    {
+                                        label: 'DISTRIBUTION',
+                                        value: 'Homebrew, Static Binaries & Docker',
+                                    },
+                                ].map((spec) => (
+                                    <div
+                                        key={spec.label}
+                                        className="rounded-xl border border-border/70 bg-background p-3.5"
+                                    >
+                                        <p className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                                            {spec.label}
                                         </p>
+                                        <p className="mt-1 text-xs font-semibold text-foreground">{spec.value}</p>
                                     </div>
-                                </div>
-                            ))}
+                                ))}
+                            </div>
 
-                            <div className="flex flex-wrap items-center gap-4 pt-7">
-                                <Button size="lg" nativeButton={false} render={<Link href="/register" />}>
-                                    <Terminal className="size-4" />
-                                    Create Free Account
+                            <div className="mt-6 flex flex-wrap items-center gap-3 border-t border-border pt-6">
+                                <Button size="lg" nativeButton={false} render={<Link href="/download" />}>
+                                    <Download className="size-4" />
+                                    Download Telpora
                                 </Button>
                                 <Button
                                     variant="outline"
                                     size="lg"
                                     nativeButton={false}
+                                    render={<Link href="/register" />}
+                                >
+                                    <Terminal className="size-4" />
+                                    Open Cloud
+                                </Button>
+                                <Button
+                                    variant="ghost"
+                                    size="lg"
+                                    nativeButton={false}
                                     render={<Link href="/security" />}
                                 >
                                     <Globe className="size-4" />
-                                    Inspect Security Model
+                                    Security Model
                                 </Button>
                             </div>
                         </div>

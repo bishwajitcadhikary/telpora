@@ -6,8 +6,7 @@ import { DownloadSection } from '@/components/download-section';
 import { TrayReplica } from '@/components/marketing/app-replicas/tray-replica';
 import { WorkbenchReplica } from '@/components/marketing/app-replicas/workbench-replica';
 import { BrandIcon } from '@/components/marketing/brand-icon';
-import { HeroSignalCanvas } from '@/components/marketing/hero-signal-canvas';
-import { HeroMaskLine, HeroSettle } from '@/components/marketing/motion-primitives';
+import { MarketingPageHero } from '@/components/marketing/marketing-page-hero';
 import { SeoHead } from '@/components/marketing/seo-head';
 import { SiteCodeBlock } from '@/components/marketing/site-code-block';
 import { MarketingLayout } from '@/layouts/marketing-layout';
@@ -30,53 +29,41 @@ export default function DownloadPage({ appHost, tunnelDomain, appVersion }: Down
                 appHost={appHost}
             />
 
-            {/* Openship-inspired Download Hero */}
-            <section className="telpora-hero-ambient relative overflow-x-clip pt-14 pb-16 sm:pt-22 sm:pb-20">
-                <HeroSignalCanvas />
-                <div className="relative z-10 mx-auto max-w-6xl px-4 sm:px-6">
-                    <div className="mx-auto max-w-2xl text-center">
-                        <h1 className="text-5xl font-semibold tracking-[-0.04em] text-foreground sm:text-6xl sm:leading-[1.04]">
-                            <HeroMaskLine delay={0}>Install Telpora.</HeroMaskLine>
-                            <HeroMaskLine delay={0.09} className="font-light text-muted-foreground">
-                                Tunnel in seconds.
-                            </HeroMaskLine>
-                        </h1>
-                        <HeroSettle delay={0.22}>
-                            <p className="mt-5 text-base leading-relaxed text-muted-foreground">
-                                Your machine, your local ports, your edge. Native Desktop Workbench, menu bar tray, and
-                                single-binary Rust CLI — pre-selected for your device below.
-                            </p>
-                            <div className="mt-4 flex flex-wrap items-center justify-center gap-4 font-mono text-xs text-muted-foreground">
-                                <span className="inline-flex items-center gap-1.5">
-                                    <BrandIcon name="homebrew" alt="Homebrew" className="size-3.5" />
-                                    Homebrew Tap
-                                </span>
-                                <span>·</span>
-                                <span>FSL-1.1-Apache-2.0</span>
-                                <span>·</span>
-                                <span>v{version}</span>
-                            </div>
-                        </HeroSettle>
-                    </div>
-
-                    <div className="mt-12">
-                        <DownloadSection appVersion={version} compactHeader />
-                    </div>
-                </div>
-            </section>
+            <MarketingPageHero
+                centered
+                eyebrow={`Release v${version}`}
+                title="Install Telpora Desktop & CLI."
+                description={
+                    <>
+                        <p>
+                            Native Desktop Workbench, menu bar tray, and single-binary Rust CLI — pre-selected for your
+                            device below.
+                        </p>
+                        <div className="mt-4 flex flex-wrap items-center justify-center gap-4 font-mono text-xs text-muted-foreground">
+                            <span className="inline-flex items-center gap-1.5">
+                                <BrandIcon name="homebrew" alt="Homebrew" className="size-3.5" />
+                                Homebrew Tap
+                            </span>
+                            <span>·</span>
+                            <span>FSL-1.1-Apache-2.0</span>
+                            <span>·</span>
+                            <span>macOS · Windows · Linux</span>
+                        </div>
+                    </>
+                }
+            >
+                <DownloadSection appVersion={version} compactHeader />
+            </MarketingPageHero>
 
             {/* Full Native Window + Tray Showcase */}
             <section className="border-t border-border py-20 sm:py-24">
                 <div className="mx-auto max-w-6xl px-4 sm:px-6">
                     <div className="mb-10 max-w-2xl">
-                        <p className="text-xs font-medium uppercase tracking-[0.18em] text-muted-foreground">
-                            What is inside the installer
+                        <p className="font-mono text-xs uppercase tracking-[0.2em] text-brand-moss">
+                            Included in Every Install
                         </p>
                         <h2 className="mt-2 text-3xl font-semibold tracking-tight text-foreground">
-                            Full Workbench and menu bar tray.
-                            <span className="block font-light text-muted-foreground">
-                                Powered by one shared local daemon.
-                            </span>
+                            Full Workbench and menu bar tray powered by one daemon.
                         </h2>
                     </div>
 
@@ -100,7 +87,7 @@ export default function DownloadPage({ appHost, tunnelDomain, appVersion }: Down
                 <div className="mx-auto max-w-6xl px-4 sm:px-6">
                     <div className="grid gap-10 lg:grid-cols-12">
                         <div className="space-y-4 lg:col-span-5">
-                            <div className="inline-flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                            <div className="inline-flex items-center gap-2 font-mono text-xs uppercase tracking-wider text-brand-moss">
                                 <ShieldCheck className="size-4 text-success" />
                                 Release Integrity
                             </div>
@@ -135,7 +122,7 @@ export default function DownloadPage({ appHost, tunnelDomain, appVersion }: Down
                                 title="Verify downloaded checksum (macOS / Linux)"
                                 language="bash"
                                 code={`# Download manifest and verify archive integrity
-curl -fsSLO https://github.com/bishwajitcadhikary/telpora/releases/download/v${version}/SHA256SUMS.txt
+curl -fsSLO https://github.com/telpora/telpora/releases/download/v${version}/SHA256SUMS.txt
 shasum -a 256 -c SHA256SUMS.txt --ignore-missing`}
                             />
                             <SiteCodeBlock

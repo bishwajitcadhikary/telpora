@@ -10,6 +10,10 @@ pub const INTERSTITIAL_CONTINUE_PATH: &str = "/__telpora/interstitial/continue";
 pub const SKIP_WARNING_HEADER: &str = "x-telpora-skip-warning";
 const COOKIE_TTL_SECS: u64 = 24 * 60 * 60;
 
+pub(crate) const BRAND_FAVICON_LINK: &str = r##"<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='6.25' y='6.25' width='51.5' height='51.5' rx='11.59' fill='%23101010'/%3E%3Cg transform='translate(8.92 4.60) scale(0.7212)'%3E%3Cpath d='M18 38 A14 14 0 0 0 46 38' fill='none' stroke='%23f4f4f2' stroke-width='5' opacity='0.38' stroke-linecap='round'/%3E%3Cpath d='M18 38 A14 14 0 0 1 46 38 Z' fill='%23c4e58a'/%3E%3Ccircle cx='32' cy='30.5' r='3.4' fill='%23101010'/%3E%3Crect x='6' y='35.2' width='52' height='6.8' rx='3.4' fill='%23f4f4f2'/%3E%3C/g%3E%3C/svg%3E" />"##;
+
+pub(crate) const BRAND_MARK_SVG: &str = r##"<svg viewBox="0 12 64 36" width="34" height="19" fill="none" aria-hidden="true"><path d="M15 36 A17 17 0 0 1 49 36 Z M27.8 27.5 a4.2 4.2 0 1 0 8.4 0 a4.2 4.2 0 1 0 -8.4 0" fill="#c4e58a" fill-rule="evenodd" /><rect x="8" y="33.4" width="48" height="7.6" rx="3.8" fill="#18181b" /></svg>"##;
+
 pub fn is_browser_html_request(method: &Method, headers: &HeaderMap) -> bool {
     if method != Method::GET {
         return false;
@@ -83,6 +87,7 @@ pub fn render_interstitial_page(host: &str, requested_path_and_query: &str) -> R
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  {BRAND_FAVICON_LINK}
   <title>Visit {escaped_host} — Telpora</title>
   <style>
     :root {{ color-scheme: light; }}
@@ -109,23 +114,11 @@ pub fn render_interstitial_page(host: &str, requested_path_and_query: &str) -> R
     .brand {{
       display: inline-flex;
       align-items: center;
-      gap: 10px;
+      gap: 9px;
       font-weight: 600;
       font-size: 14px;
       margin-bottom: 18px;
-    }}
-    .logo {{
-      width: 26px;
-      height: 26px;
-      border-radius: 6px;
-      background: #18181b;
-      color: #fafafa;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 12px;
-      font-weight: 700;
+      color: #18181b;
     }}
     h1 {{
       margin: 0 0 8px;
@@ -178,7 +171,7 @@ pub fn render_interstitial_page(host: &str, requested_path_and_query: &str) -> R
 </head>
 <body>
   <main class="card">
-    <div class="brand"><span class="logo">T</span><span>Telpora Tunnel Warning</span></div>
+    <div class="brand">{BRAND_MARK_SVG}<span>Telpora Tunnel Warning</span></div>
     <h1>You are about to visit a developer tunnel</h1>
     <p>This URL is served directly from a developer&rsquo;s local machine through a Free-tier Telpora tunnel. Only continue if you trust the sender.</p>
     <div class="host">{escaped_host}</div>
@@ -226,6 +219,7 @@ pub fn render_tunnel_not_found(host: &str, headers: &HeaderMap) -> Response<Body
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  {BRAND_FAVICON_LINK}
   <title>Tunnel Offline — Telpora</title>
   <style>
     * {{ box-sizing: border-box; }}
@@ -246,6 +240,16 @@ pub fn render_tunnel_not_found(host: &str, headers: &HeaderMap) -> Response<Body
       border: 1px solid #e4e4e7;
       border-radius: 14px;
       padding: 28px;
+    }}
+    .brand {{
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 600;
+      font-size: 15px;
+      letter-spacing: -0.02em;
+      color: #18181b;
+      margin-bottom: 16px;
     }}
     .badge {{
       display: inline-block;
@@ -271,6 +275,7 @@ pub fn render_tunnel_not_found(host: &str, headers: &HeaderMap) -> Response<Body
 </head>
 <body>
   <main class="card">
+    <div class="brand">{BRAND_MARK_SVG}<span>telpora</span></div>
     <div class="badge">404 · TUNNEL OFFLINE</div>
     <h1>No active tunnel on this host</h1>
     <p>No Telpora client is currently connected to <code>{escaped_host}</code>. Start your local tunnel with <code>telpora share</code> to bring this endpoint online.</p>

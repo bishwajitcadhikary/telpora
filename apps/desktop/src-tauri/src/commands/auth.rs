@@ -1,9 +1,10 @@
 use serde_json::Value;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, State};
 use telpora_client::auth::{DeviceCodeSession, DeviceFlowPollState, poll_device_flow_once, start_device_flow};
 
 use crate::commands::system::{DesktopSettingsResponse, settings_get};
 use crate::state::AppState;
+use crate::tray::update_tray_tunnel_count;
 
 #[tauri::command]
 pub async fn auth_whoami(state: State<'_, AppState>) -> Result<Value, String> {
@@ -25,6 +26,7 @@ pub async fn auth_start_device_flow(
 
 #[tauri::command]
 pub async fn auth_poll_device_flow(
+    app: AppHandle,
     state: State<'_, AppState>,
     device_code: String,
     control_url: Option<String>,
@@ -38,12 +40,15 @@ pub async fn auth_poll_device_flow(
         cfg.control_url = url;
         cfg.store_token(access_token)
             .map_err(|e| format!("Failed saving token: {e}"))?;
+        update_tray_tunnel_count(&app, 0);
+        let _ = app.emit("settings://updated", ());
     }
     Ok(poll)
 }
 
 #[tauri::command]
 pub async fn auth_set_token(
+    app: AppHandle,
     state: State<'_, AppState>,
     token: String,
     control_url: Option<String>,
@@ -60,15 +65,20 @@ pub async fn auth_set_token(
     let whoami = api.whoami().await?;
     cfg.store_token(&trimmed)
         .map_err(|e| format!("Failed saving credentials: {e}"))?;
+    update_tray_tunnel_count(&app, 0);
+    let _ = app.emit("settings://updated", ());
     Ok(whoami)
 }
 
 #[tauri::command]
-pub async fn auth_logout(state: State<'_, AppState>) -> Result<(), String> {
+pub async fn auth_logout(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     let _ = state.tunnels_stop_all().await;
     let mut cfg = state.load_config()?;
     cfg.clear_token()
-        .map_err(|e| format!("Failed clearing credentials: {e}"))
+        .map_err(|e| format!("Failed clearing credentials: {e}"))?;
+    update_tray_tunnel_count(&app, 0);
+    let _ = app.emit("settings://updated", ());
+    Ok(())
 }
 
 #[tauri::command]
@@ -94,5 +104,7 @@ pub async fn auth_switch_console_url(
     cfg.clear_token()
         .map_err(|e| format!("Failed resetting Console URL state: {e}"))?;
 
+    update_tray_tunnel_count(&app, 0);
+    let _ = app.emit("settings://updated", ());
     settings_get(app, state).await
 }

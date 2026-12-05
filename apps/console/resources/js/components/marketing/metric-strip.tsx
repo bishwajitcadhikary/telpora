@@ -12,25 +12,25 @@ const METRICS: MetricItem[] = [
     { target: 18, suffix: 'ms', label: 'Edge Overhead', detail: 'WSS + Yamux binary framing' },
     { target: 14, suffix: '', label: 'Protocol Decoders', detail: '9 webhook + 5 AI/MCP schemas' },
     { target: 18, suffix: '', label: 'MCP Agent Tools', detail: 'Secret-redacted by default' },
-    { target: 7, suffix: '', label: 'Native Exporters', detail: 'cURL, Pest, reqwest, HAR, AI' },
-    { target: 0, suffix: ' B', label: 'Cloud Body Logs', detail: 'Inspector stays 100% local' },
+    { target: 0, suffix: 'B', label: 'Cloud Body Logs', detail: 'Inspector stays 100% local' },
 ];
 
 function AnimatedNumber({ target, suffix }: { target: number; suffix: string }) {
     const ref = useRef<HTMLSpanElement>(null);
-    const inView = useInView(ref, { once: true, margin: '-60px' });
+    const inView = useInView(ref, { once: true, margin: '-40px' });
     const prefersReduced = useReducedMotion();
-    const [display, setDisplay] = useState(target === 0 || prefersReduced ? target : 0);
+    const [display, setDisplay] = useState(target === 0 || prefersReduced ? target : target);
 
     useEffect(() => {
         if (!inView || prefersReduced || target === 0) {
             setDisplay(target);
             return;
         }
-        const duration = 850;
+        const duration = 680;
         const start = performance.now();
         let raf = 0;
 
+        setDisplay(0);
         const step = (now: number) => {
             const elapsed = Math.min(1, (now - start) / duration);
             const eased = 1 - Math.pow(1 - elapsed, 3);
@@ -59,16 +59,16 @@ export function MetricStrip() {
     return (
         <section className="border-y border-border bg-card/40">
             <div className="mx-auto max-w-6xl px-4 sm:px-6">
-                <div className="grid grid-cols-2 divide-y divide-border sm:grid-cols-3 lg:grid-cols-5 lg:divide-x lg:divide-y-0">
+                <div className="grid grid-cols-2 lg:grid-cols-4">
                     {METRICS.map((item) => (
                         <div
                             key={item.label}
-                            className="flex flex-col justify-between px-4 py-7 first:pl-0 last:pr-0 lg:px-6"
+                            className="flex flex-col justify-between border-border px-4 py-6 odd:border-r sm:px-6 sm:py-7 [&:nth-child(-n+2)]:border-b lg:border-b-0 lg:border-r lg:last:border-r-0 lg:[&:nth-child(-n+2)]:border-b-0"
                         >
                             <AnimatedNumber target={item.target} suffix={item.suffix} />
                             <div className="mt-3">
                                 <p className="text-xs font-semibold text-foreground">{item.label}</p>
-                                <p className="mt-0.5 text-[11px] text-muted-foreground">{item.detail}</p>
+                                <p className="mt-0.5 text-xs text-muted-foreground">{item.detail}</p>
                             </div>
                         </div>
                     ))}

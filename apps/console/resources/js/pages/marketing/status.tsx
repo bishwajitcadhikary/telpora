@@ -1,6 +1,7 @@
 import { Link } from '@inertiajs/react';
 import { ArrowRight } from 'lucide-react';
 
+import { MarketingPageHero } from '@/components/marketing/marketing-page-hero';
 import { SeoHead } from '@/components/marketing/seo-head';
 import { MarketingLayout } from '@/layouts/marketing-layout';
 
@@ -57,27 +58,23 @@ export default function StatusPage({
                 appHost={appHost}
             />
 
-            <section className="pt-14 pb-20 sm:pt-20 sm:pb-28">
-                <div className="mx-auto max-w-4xl px-4 sm:px-6">
-                    <div className="flex flex-wrap items-center justify-between gap-4">
-                        <div>
-                            <p className="font-mono text-xs uppercase tracking-[0.18em] text-muted-foreground">
-                                Service Health
-                            </p>
-                            <h1 className="mt-2 text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
-                                System Status
-                            </h1>
-                        </div>
-                        <div className="inline-flex items-center gap-2.5 rounded-full border border-border bg-card px-4 py-2 text-sm font-medium text-foreground">
-                            <span
-                                className={`size-2 rounded-full ${overallOperational ? 'bg-success-solid' : 'bg-destructive'}`}
-                            />
-                            {overallOperational ? 'All systems operational' : 'Partial degradation detected'}
-                        </div>
+            <MarketingPageHero
+                withCanvas={false}
+                eyebrow="Service Health"
+                title="System Status"
+                description="Live Control Plane, edge routing, and regional tunnel gateway health."
+                actions={
+                    <div className="inline-flex items-center gap-2.5 rounded-full border border-border bg-card px-4 py-2 text-sm font-medium text-foreground">
+                        <span
+                            className={`size-2 rounded-full ${overallOperational ? 'bg-success-solid' : 'bg-destructive'}`}
+                        />
+                        {overallOperational ? 'All systems operational' : 'Partial degradation detected'}
                     </div>
-
+                }
+            >
+                <div className="max-w-4xl">
                     {/* Customer-Facing Core Services */}
-                    <div className="mt-10 divide-y divide-border rounded-2xl border border-border bg-card">
+                    <div className="divide-y divide-border rounded-2xl border border-border bg-card">
                         {[
                             { name: 'Control Plane & Public API', detail: appHost, status: 'operational' },
                             {
@@ -170,7 +167,7 @@ export default function StatusPage({
                         </Link>
                     </div>
                 </div>
-            </section>
+            </MarketingPageHero>
         </MarketingLayout>
     );
 }

@@ -1,68 +1,10 @@
 import { useState } from 'react';
 
-interface PolicyStage {
-    step: string;
-    name: string;
-    rejectCode: string;
-    flag: string;
-    detail: string;
-}
-
-const STAGES: PolicyStage[] = [
-    {
-        step: '01',
-        name: 'Host & Route Lookup',
-        rejectCode: '404 / Inbox',
-        flag: '--subdomain, --domain',
-        detail: 'Resolves the active edge tunnel route. If the developer is offline and Cloud Webhook Inbox is enabled on the reserved subdomain, captures the payload durably for replay.',
-    },
-    {
-        step: '02',
-        name: 'IP CIDR & Presets',
-        rejectCode: '403 Forbidden',
-        flag: '--deny-ip, --allow-ip, --allow-preset stripe',
-        detail: 'Extracts the verified client IP from trusted proxy CIDRs. Evaluates explicit deny lists before allow lists and daily-synced provider IP presets (Stripe, GitHub).',
-    },
-    {
-        step: '03',
-        name: 'Payload & Rate Limit',
-        rejectCode: '413 / 429',
-        flag: '--max-body, --rate-limit',
-        detail: 'Enforces the stricter of your plan or tunnel body size limit and per-tunnel sliding-window rate limits before opening a Yamux stream to localhost.',
-    },
-    {
-        step: '04',
-        name: 'Anti-Phishing Interstitial',
-        rejectCode: 'Signed Cookie',
-        flag: 'Free tier browser HTML',
-        detail: 'On Free-tier browser HTML navigations, displays a host confirmation screen and sets an HMAC-signed 24-hour host-pinned cookie. APIs and Pro plans bypass automatically.',
-    },
-    {
-        step: '05',
-        name: 'Edge Webhook HMAC',
-        rejectCode: '401 Unauthorized',
-        flag: '--verify-webhook stripe:whsec_...',
-        detail: 'Verifies Stripe, GitHub, Slack, Shopify, and Paddle webhook HMAC signatures in constant time (with ±5m replay window) at the edge before forwarding.',
-    },
-    {
-        step: '06',
-        name: 'Auth Gate',
-        rejectCode: '401 / Email OTP',
-        flag: '--basic-auth, --bearer-token, --email-auth',
-        detail: 'Gates browser or API traffic with constant-time Basic Auth, Bearer tokens, or 6-digit Email OTP + Magic Link pinned to a host-scoped HttpOnly cookie.',
-    },
-    {
-        step: '07',
-        name: 'Header Rewrite & Yamux',
-        rejectCode: 'Proxied Stream',
-        flag: '--host-header, --request-header, --response-header',
-        detail: 'Applies configured request/response header mutations, injects X-Forwarded-* and X-Telpora-Request-Id, and opens a multiplexed Yamux binary stream to your machine.',
-    },
-];
+import { EDGE_PIPELINE_STAGES } from '@/content/edge-pipeline';
 
 export function PolicyPipelineDiagram() {
     const [activeStep, setActiveStep] = useState<string>('05');
-    const selected = STAGES.find((stage) => stage.step === activeStep) ?? STAGES[0];
+    const selected = EDGE_PIPELINE_STAGES.find((stage) => stage.step === activeStep) ?? EDGE_PIPELINE_STAGES[0];
 
     return (
         <div className="overflow-hidden rounded-2xl border border-border bg-card">
@@ -73,17 +15,23 @@ export function PolicyPipelineDiagram() {
             </div>
 
             <div className="grid gap-6 p-5 lg:grid-cols-12">
-                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:col-span-7 lg:grid-cols-1">
-                    {STAGES.map((stage) => {
+                <div
+                    role="tablist"
+                    aria-label="Edge policy stages"
+                    className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:col-span-7 lg:grid-cols-1"
+                >
+                    {EDGE_PIPELINE_STAGES.map((stage) => {
                         const isActive = stage.step === activeStep;
                         return (
                             <button
                                 key={stage.step}
                                 type="button"
+                                role="tab"
+                                aria-selected={isActive}
                                 onClick={() => setActiveStep(stage.step)}
                                 className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-colors ${
                                     isActive
-                                        ? 'border-foreground/25 bg-muted/80 text-foreground'
+                                        ? 'border-brand-moss/45 bg-brand-accent-soft text-foreground'
                                         : 'border-transparent bg-transparent text-muted-foreground hover:bg-muted/40 hover:text-foreground'
                                 }`}
                             >
@@ -99,7 +47,7 @@ export function PolicyPipelineDiagram() {
 
                 <div className="flex flex-col justify-between rounded-2xl border border-border/70 bg-background p-5 lg:col-span-5">
                     <div className="space-y-3">
-                        <p className="font-mono text-xs text-muted-foreground">Stage {selected.step} of 07</p>
+                        <p className="font-mono text-xs text-brand-moss">Stage {selected.step} of 07</p>
                         <h3 className="text-lg font-semibold text-foreground">{selected.name}</h3>
                         <p className="text-sm leading-relaxed text-muted-foreground">{selected.detail}</p>
                     </div>

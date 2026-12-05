@@ -34,18 +34,18 @@ export const GETTING_STARTED_DOCS: DocPage[] = [
                     {
                         label: 'Desktop + CLI (macOS)',
                         language: 'bash',
-                        code: `brew install bishwajitcadhikary/telpora/telpora
-brew install --cask bishwajitcadhikary/telpora/telpora-desktop`,
+                        code: `brew install telpora/telpora/telpora
+brew install --cask telpora/telpora/telpora-desktop`,
                     },
                     {
                         label: 'CLI Only (macOS / Linux)',
                         language: 'bash',
-                        code: `brew install bishwajitcadhikary/telpora/telpora`,
+                        code: `brew install telpora/telpora/telpora`,
                     },
                     {
                         label: 'Shell Installer',
                         language: 'bash',
-                        code: `curl -fsSL https://raw.githubusercontent.com/bishwajitcadhikary/telpora/main/infra/distribution/install.sh | sh`,
+                        code: `curl -fsSL https://raw.githubusercontent.com/telpora/telpora/main/infra/distribution/install.sh | sh`,
                     },
                 ],
             },
@@ -73,7 +73,7 @@ brew install --cask bishwajitcadhikary/telpora/telpora-desktop`,
                 type: 'code',
                 language: 'bash',
                 title: 'Verify downloaded release asset',
-                code: `curl -fsSLO https://github.com/bishwajitcadhikary/telpora/releases/latest/download/SHA256SUMS.txt
+                code: `curl -fsSLO https://github.com/telpora/telpora/releases/latest/download/SHA256SUMS.txt
 shasum -a 256 -c SHA256SUMS.txt --ignore-missing`,
             },
             { type: 'heading', id: 'background-daemon', level: 2, text: 'Optional OS Background Service' },

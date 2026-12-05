@@ -15,10 +15,10 @@ Ideal for SaaS deployments (`infra/docker/docker-compose.prod.yml`):
 - Deploy regional `telpora-edge` nodes (`infra/docker/edge.dockerfile`) with:
   - `TELPORA_EDGE_NODE_ID=edge-us-east-1` (unique per instance)
   - `TELPORA_EDGE_REGION=us-east`
-  - `TELPORA_CONTROL_URL=http://console:8000` (or `https://telpora.frolax.agency`)
+  - `TELPORA_CONTROL_URL=http://console:8000` (or `https://telpora.com`)
   - `TELPORA_EDGE_SECRET=<shared-secret>` (must match Control Plane)
   - `TELPORA_INTERSTITIAL_SECRET=<separate-hmac-secret>` (must differ from `TELPORA_EDGE_SECRET`)
-  - `TELPORA_TUNNEL_DOMAIN=telpora.qzz.io`
+  - `TELPORA_TUNNEL_DOMAIN=tlpr.cc`
   - `TELPORA_TRUSTED_PROXIES=127.0.0.1,10.0.0.0/8,172.16.0.0/12`
   - `REDIS_URL=redis://...` (shared Redis for `telpora:edge:node:*`, atomic route locks `telpora:route:http:{host}`, atomic rate-limit Lua scripts, and `telpora:cmd:edge:*` Pub/Sub)
   - `LOG_FORMAT=json` for structured JSON log ingestion.
@@ -33,15 +33,15 @@ Ideal for SaaS deployments (`infra/docker/docker-compose.prod.yml`):
   MAIL_USERNAME=postmaster@example.com
   MAIL_PASSWORD=your-smtp-password
   MAIL_ENCRYPTION=starttls   # starttls | tls | none
-  MAIL_FROM_ADDRESS=noreply@frolax.agency
+  MAIL_FROM_ADDRESS=noreply@telpora.com
   MAIL_FROM_NAME="Telpora"
-  TELPORA_SUPPORT_EMAIL=support@frolax.agency
+  TELPORA_SUPPORT_EMAIL=support@telpora.com
   ```
 - **Option B — Resend:**
   ```env
   MAIL_MAILER=resend
   RESEND_API_KEY=re_xxxxxxxxx
-  MAIL_FROM_ADDRESS=noreply@frolax.agency
+  MAIL_FROM_ADDRESS=noreply@telpora.com
   MAIL_FROM_NAME="Telpora"
   ```
 - **Option C — AWS SES:**
@@ -50,7 +50,7 @@ Ideal for SaaS deployments (`infra/docker/docker-compose.prod.yml`):
   AWS_ACCESS_KEY_ID=AKIA...
   AWS_SECRET_ACCESS_KEY=...
   AWS_DEFAULT_REGION=us-east-1
-  MAIL_FROM_ADDRESS=noreply@frolax.agency
+  MAIL_FROM_ADDRESS=noreply@telpora.com
   MAIL_FROM_NAME="Telpora"
   ```
 

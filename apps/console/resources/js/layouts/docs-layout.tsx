@@ -124,7 +124,7 @@ export function DocsLayout({ navGroups, allPages, tocItems, prevPage, nextPage, 
                     {currentPath === '/docs' ? (
                         <span
                             aria-hidden="true"
-                            className="absolute top-2 bottom-2 left-0 w-[2.5px] rounded-r-full bg-brand-accent"
+                            className="absolute top-2 bottom-2 left-0 w-[2.5px] rounded-r-full bg-brand-lime"
                         />
                     ) : null}
                     Overview
@@ -153,7 +153,7 @@ export function DocsLayout({ navGroups, allPages, tocItems, prevPage, nextPage, 
                                 {active ? (
                                     <span
                                         aria-hidden="true"
-                                        className="absolute top-1.5 bottom-1.5 left-0 w-[2.5px] rounded-r-full bg-brand-accent"
+                                        className="absolute top-1.5 bottom-1.5 left-0 w-[2.5px] rounded-r-full bg-brand-lime"
                                     />
                                 ) : null}
                                 {item.title}
@@ -190,17 +190,40 @@ export function DocsLayout({ navGroups, allPages, tocItems, prevPage, nextPage, 
                                         </SheetTitle>
                                     </SheetHeader>
                                     <div className="mt-4 px-2 pb-8">
+                                        <div className="mb-4 border-b border-border pb-3">
+                                            <Link
+                                                href="/"
+                                                onClick={() => setMobileNavOpen(false)}
+                                                className="inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-sm font-medium text-foreground transition-colors hover:bg-muted"
+                                            >
+                                                <ArrowLeft className="size-3.5" />
+                                                Back to telpora.com
+                                            </Link>
+                                        </div>
                                         {renderSidebarNav(() => setMobileNavOpen(false))}
                                     </div>
                                 </SheetContent>
                             </Sheet>
                         </div>
 
-                        <Link href="/docs" className="inline-flex items-baseline gap-2 text-foreground">
-                            <TelporaMark className="h-4 w-8 translate-y-[1px]" />
-                            <span className="text-[15px] font-semibold tracking-tight lowercase">telpora</span>
-                            <span className="text-sm font-normal text-muted-foreground">Documentation</span>
-                        </Link>
+                        <div className="flex items-center gap-2.5">
+                            <Link
+                                href="/"
+                                className="inline-flex items-baseline gap-2 text-foreground transition-opacity hover:opacity-80"
+                            >
+                                <TelporaMark className="h-4 w-8 translate-y-[1px]" />
+                                <span className="text-[15px] font-semibold tracking-tight lowercase">telpora</span>
+                            </Link>
+                            <span className="text-border" aria-hidden="true">
+                                /
+                            </span>
+                            <Link
+                                href="/docs"
+                                className="rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium text-foreground transition-colors hover:bg-muted/80"
+                            >
+                                Docs
+                            </Link>
+                        </div>
                     </div>
 
                     {/* Centered Search Trigger */}
@@ -230,19 +253,28 @@ export function DocsLayout({ navGroups, allPages, tocItems, prevPage, nextPage, 
 
                         <nav
                             aria-label="Docs shortcuts"
-                            className="hidden items-center gap-4 text-xs text-muted-foreground xl:flex"
+                            className="hidden items-center gap-4 text-xs text-muted-foreground sm:flex"
                         >
-                            <Link href="/docs/reference/cli" className="transition-colors hover:text-foreground">
+                            <Link
+                                href="/docs/reference/cli"
+                                className="hidden transition-colors hover:text-foreground xl:inline"
+                            >
                                 CLI
                             </Link>
-                            <Link href="/docs/reference/api" className="transition-colors hover:text-foreground">
+                            <Link
+                                href="/docs/reference/api"
+                                className="hidden transition-colors hover:text-foreground xl:inline"
+                            >
                                 API
                             </Link>
-                            <Link href="/docs/ai/mcp-server" className="transition-colors hover:text-foreground">
+                            <Link
+                                href="/docs/ai/mcp-server"
+                                className="hidden transition-colors hover:text-foreground xl:inline"
+                            >
                                 MCP
                             </Link>
                             <Link href="/" className="transition-colors hover:text-foreground">
-                                Website
+                                ← Website
                             </Link>
                         </nav>
 
@@ -317,6 +349,24 @@ export function DocsLayout({ navGroups, allPages, tocItems, prevPage, nextPage, 
                             ) : null}
                         </div>
                     ) : null}
+
+                    <footer className="mt-14 flex flex-wrap items-center justify-between gap-4 border-t border-border/70 pt-6 text-xs text-muted-foreground">
+                        <span>Telpora Documentation · FSL-1.1-Apache-2.0</span>
+                        <div className="flex flex-wrap items-center gap-4">
+                            <Link href="/" className="transition-colors hover:text-foreground">
+                                Home
+                            </Link>
+                            <Link href="/download" className="transition-colors hover:text-foreground">
+                                Download
+                            </Link>
+                            <Link href="/pricing" className="transition-colors hover:text-foreground">
+                                Pricing
+                            </Link>
+                            <Link href="/support" className="transition-colors hover:text-foreground">
+                                Support
+                            </Link>
+                        </div>
+                    </footer>
                 </main>
 
                 {/* Right Scroll-Spy TOC */}

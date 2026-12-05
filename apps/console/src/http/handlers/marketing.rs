@@ -127,7 +127,7 @@ pub fn support_email() -> String {
         .ok()
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| "support@frolax.agency".to_owned())
+        .unwrap_or_else(|| "support@telpora.com".to_owned())
 }
 
 pub fn site_context(telpora: &Telpora) -> SiteContext {

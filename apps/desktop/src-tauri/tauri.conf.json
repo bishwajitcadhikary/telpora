@@ -65,7 +65,7 @@
   "plugins": {
     "updater": {
       "endpoints": [
-        "https://github.com/bishwajitcadhikary/telpora/releases/latest/download/latest.json"
+        "https://github.com/telpora/telpora/releases/latest/download/latest.json"
       ],
       "pubkey": ""
     }

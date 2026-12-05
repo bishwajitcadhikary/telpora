@@ -72,7 +72,7 @@ static PLATFORM_CONFIG: LazyLock<PlatformConfig> = LazyLock::new(|| {
         .trim()
         .trim_end_matches('/')
         .to_owned();
-    let app_host = extract_host(&console_url, "telpora.frolax.agency");
+    let app_host = extract_host(&console_url, "telpora.com");
     let inspector_port = env!("TELPORA_EMBED_TELPORA_INSPECTOR_PORT")
         .trim()
         .parse::<u16>()

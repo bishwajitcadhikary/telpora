@@ -1,14 +1,13 @@
 import { Link } from '@inertiajs/react';
-import { Button } from '@telpora/ui/button';
-import { ArrowRight, Download } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
 
 import { InspectorReplica } from '@/components/marketing/app-replicas/inspector-replica';
 import { InterceptReplica } from '@/components/marketing/app-replicas/intercept-replica';
 import { PolicyPipelineDiagram } from '@/components/marketing/app-replicas/policy-pipeline-diagram';
 import { WorkbenchReplica } from '@/components/marketing/app-replicas/workbench-replica';
 import { YamuxFlowDiagram } from '@/components/marketing/app-replicas/yamux-flow-diagram';
-import { HeroSignalCanvas } from '@/components/marketing/hero-signal-canvas';
-import { HeroMaskLine, HeroSettle } from '@/components/marketing/motion-primitives';
+import { ClosingCtaBand } from '@/components/marketing/closing-cta-band';
+import { MarketingPageHero } from '@/components/marketing/marketing-page-hero';
 import { SeoHead } from '@/components/marketing/seo-head';
 import { SiteCodeBlock } from '@/components/marketing/site-code-block';
 import { MarketingLayout } from '@/layouts/marketing-layout';
@@ -30,40 +29,20 @@ export default function FeaturesPage({ appHost, tunnelDomain, protocolVersion, a
                 appHost={appHost}
             />
 
-            {/* Header */}
-            <section className="telpora-hero-ambient relative overflow-x-clip pt-14 pb-16 sm:pt-22 sm:pb-24">
-                <HeroSignalCanvas />
-                <div className="relative z-10 mx-auto max-w-6xl px-4 sm:px-6">
-                    <div className="max-w-3xl">
-                        <p className="font-mono text-xs uppercase tracking-[0.2em] text-muted-foreground">
-                            Product Architecture
-                        </p>
-                        <h1 className="mt-3 text-4xl font-semibold tracking-[-0.035em] text-foreground sm:text-6xl sm:leading-[1.06]">
-                            <HeroMaskLine delay={0}>Every debugging primitive built in.</HeroMaskLine>
-                            <HeroMaskLine delay={0.09} className="font-light text-muted-foreground">
-                                From multiplexed tunnels to AI-safe MCP.
-                            </HeroMaskLine>
-                        </h1>
-                        <HeroSettle delay={0.22}>
-                            <p className="mt-5 max-w-2xl text-base leading-relaxed text-muted-foreground">
-                                Telpora unifies a Rust wire protocol (v{protocolVersion}), an edge policy gateway, an
-                                embedded local web inspector, and a native desktop workbench around one local daemon.
-                            </p>
-                        </HeroSettle>
-                    </div>
-
-                    <div className="mt-12">
-                        <YamuxFlowDiagram />
-                    </div>
-                </div>
-            </section>
+            <MarketingPageHero
+                eyebrow="Product Architecture"
+                title="Every debugging primitive built in."
+                description={`Telpora unifies a Rust wire protocol (v${protocolVersion}), a 7-stage edge policy gateway, an embedded local web inspector, and a native desktop workbench around one local daemon.`}
+            >
+                <YamuxFlowDiagram />
+            </MarketingPageHero>
 
             {/* 1. Local Inspector + Diff + 7 Exporters */}
             <section className="border-t border-border py-20">
                 <div className="mx-auto max-w-6xl px-4 sm:px-6">
                     <div className="grid items-start gap-10 lg:grid-cols-12">
                         <div className="space-y-4 lg:col-span-5">
-                            <p className="font-mono text-xs text-muted-foreground">01 / INSPECTOR</p>
+                            <p className="font-mono text-xs text-brand-moss">01 / INSPECTOR</p>
                             <h2 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
                                 Side-by-side response diffs and 7 native exporters.
                             </h2>
@@ -96,7 +75,7 @@ export default function FeaturesPage({ appHost, tunnelDomain, protocolVersion, a
                             <InterceptReplica />
                         </div>
                         <div className="order-1 space-y-4 lg:order-2 lg:col-span-5">
-                            <p className="font-mono text-xs text-muted-foreground">02 / INTERCEPT</p>
+                            <p className="font-mono text-xs text-brand-moss">02 / INTERCEPT</p>
                             <h2 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
                                 Pause live traffic on breakpoints or mock responses locally.
                             </h2>
@@ -122,7 +101,7 @@ export default function FeaturesPage({ appHost, tunnelDomain, protocolVersion, a
                 <div className="mx-auto max-w-6xl px-4 sm:px-6">
                     <div className="grid items-start gap-8 lg:grid-cols-12">
                         <div className="space-y-4 lg:col-span-4">
-                            <p className="font-mono text-xs text-muted-foreground">03 / OFFLINE INBOX</p>
+                            <p className="font-mono text-xs text-brand-moss">03 / OFFLINE INBOX</p>
                             <h2 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
                                 Never drop a webhook while your laptop is closed.
                             </h2>
@@ -153,7 +132,7 @@ export default function FeaturesPage({ appHost, tunnelDomain, protocolVersion, a
             <section className="border-t border-border py-20">
                 <div className="mx-auto max-w-6xl px-4 sm:px-6">
                     <div className="mb-10 max-w-2xl space-y-3">
-                        <p className="font-mono text-xs text-muted-foreground">04 / EDGE SECURITY</p>
+                        <p className="font-mono text-xs text-brand-moss">04 / EDGE SECURITY</p>
                         <h2 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
                             Enforce authentication, CIDR rules, and HMAC verification before traffic hits your machine.
                         </h2>
@@ -171,7 +150,7 @@ export default function FeaturesPage({ appHost, tunnelDomain, protocolVersion, a
                 <div className="mx-auto max-w-6xl px-4 sm:px-6">
                     <div className="grid items-start gap-10 lg:grid-cols-12">
                         <div className="space-y-4 lg:col-span-5">
-                            <p className="font-mono text-xs text-muted-foreground">05 / MCP &amp; MULTI-PROTOCOL</p>
+                            <p className="font-mono text-xs text-brand-moss">05 / MCP &amp; MULTI-PROTOCOL</p>
                             <h2 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
                                 Built for AI coding agents and raw TCP services alike.
                             </h2>
@@ -215,28 +194,15 @@ telpora mcp-expose --subdomain pg-mcp --bearer "$MCP_TOKEN" -- npx -y @modelcont
                             />
                         </div>
                     </div>
-
-                    <div className="mt-16 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-border bg-card p-6 sm:p-8">
-                        <div>
-                            <h3 className="text-lg font-semibold text-foreground">
-                                Ready to inspect your first tunnel?
-                            </h3>
-                            <p className="mt-1 text-sm text-muted-foreground">
-                                Install Telpora in under a minute on macOS, Windows, or Linux.
-                            </p>
-                        </div>
-                        <div className="flex flex-wrap gap-3">
-                            <Button nativeButton={false} render={<Link href="/download" />}>
-                                <Download className="size-4" />
-                                Download Telpora
-                            </Button>
-                            <Button variant="outline" nativeButton={false} render={<Link href="/docs" />}>
-                                Read Documentation
-                            </Button>
-                        </div>
-                    </div>
                 </div>
             </section>
+
+            <ClosingCtaBand
+                title="Ready to inspect your first tunnel?"
+                description="Install Telpora in under a minute on macOS, Windows, or Linux."
+                secondaryHref="/docs"
+                secondaryLabel="Read Documentation"
+            />
         </MarketingLayout>
     );
 }

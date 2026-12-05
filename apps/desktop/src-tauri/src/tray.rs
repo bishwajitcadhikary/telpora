@@ -3,7 +3,7 @@ use std::sync::Mutex;
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, Runtime};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tauri_plugin_positioner::{Position, WindowExt};
 
 use telpora_client::cli_installer;
@@ -19,12 +19,27 @@ pub const MENU_QUIT: &str = "tray_quit";
 
 pub struct TrayMenuHandle<R: Runtime> {
     pub tunnel_count_item: Mutex<MenuItem<R>>,
+    pub stop_all_item: Mutex<MenuItem<R>>,
+}
+
+pub fn is_authenticated<R: Runtime>(app: &AppHandle<R>) -> bool {
+    app.try_state::<AppState>()
+        .and_then(|s| s.load_config().ok())
+        .and_then(|c| c.resolved_token())
+        .is_some_and(|t| !t.trim().is_empty())
 }
 
 pub fn setup_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
+    let authed = is_authenticated(app);
     let open_item = MenuItem::with_id(app, MENU_OPEN_WORKBENCH, "Open Telpora Workbench", true, None::<&str>)?;
-    let count_item = MenuItem::with_id(app, MENU_TUNNEL_COUNT, "Active Tunnels: 0", false, None::<&str>)?;
-    let stop_all_item = MenuItem::with_id(app, MENU_STOP_ALL, "Stop All Tunnels", true, None::<&str>)?;
+    let count_item = MenuItem::with_id(
+        app,
+        MENU_TUNNEL_COUNT,
+        if authed { "Active Tunnels: 0" } else { "Not signed in" },
+        false,
+        None::<&str>,
+    )?;
+    let stop_all_item = MenuItem::with_id(app, MENU_STOP_ALL, "Stop All Tunnels", false, None::<&str>)?;
     let install_cli_item = MenuItem::with_id(app, MENU_INSTALL_CLI, "Install CLI in PATH", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let quit_item = MenuItem::with_id(app, MENU_QUIT, "Quit Telpora", true, None::<&str>)?;
@@ -43,6 +58,7 @@ pub fn setup_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
 
     app.manage(TrayMenuHandle {
         tunnel_count_item: Mutex::new(count_item),
+        stop_all_item: Mutex::new(stop_all_item),
     });
 
     let icon_bytes = include_bytes!("../icons/tray-icon.png");
@@ -51,7 +67,11 @@ pub fn setup_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
         .menu(&menu)
         .show_menu_on_left_click(false)
-        .tooltip("Telpora — Tunnels & Local Inspector")
+        .tooltip(if authed {
+            "Telpora — Tunnels & Local Inspector"
+        } else {
+            "Telpora — Sign in required"
+        })
         .on_menu_event(|app, event| match event.id().as_ref() {
             MENU_OPEN_WORKBENCH => {
                 show_workbench(app);
@@ -113,18 +133,30 @@ pub fn toggle_tray_popover<R: Runtime>(app: &AppHandle<R>) {
             let _ = win.move_window(Position::TrayCenter);
             let _ = win.show();
             let _ = win.set_focus();
+            let _ = app.emit("tray://opened", ());
         }
     }
 }
 
 pub fn update_tray_tunnel_count<R: Runtime>(app: &AppHandle<R>, active_count: usize) {
-    if let Some(handle) = app.try_state::<TrayMenuHandle<R>>()
-        && let Ok(item) = handle.tunnel_count_item.lock()
-    {
-        let _ = item.set_text(format!("Active Tunnels: {active_count}"));
+    let authed = is_authenticated(app);
+    if let Some(handle) = app.try_state::<TrayMenuHandle<R>>() {
+        if let Ok(item) = handle.tunnel_count_item.lock() {
+            let text = if !authed {
+                "Not signed in".to_owned()
+            } else {
+                format!("Active Tunnels: {active_count}")
+            };
+            let _ = item.set_text(text);
+        }
+        if let Ok(stop_item) = handle.stop_all_item.lock() {
+            let _ = stop_item.set_enabled(authed && active_count > 0);
+        }
     }
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
-        let tip = if active_count == 0 {
+        let tip = if !authed {
+            "Telpora — Sign in required".to_owned()
+        } else if active_count == 0 {
             "Telpora — No active tunnels".to_owned()
         } else {
             format!("Telpora — {active_count} active tunnel(s)")

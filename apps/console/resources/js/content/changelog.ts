@@ -16,9 +16,9 @@ export const CHANGELOG_RELEASES: ChangelogRelease[] = [
         title: 'Homebrew Tap, Prebuilt Docker Releases & Full Documentation Portal',
         summary:
             'Official Homebrew formula and desktop cask with automatic quarantine cleanup, parallel multi-platform release artifacts, SMTP mail transport, and complete marketing & docs site.',
-        tagUrl: 'https://github.com/bishwajitcadhikary/telpora/releases/tag/v0.1.0-alpha.2',
+        tagUrl: 'https://github.com/telpora/telpora/releases/tag/v0.1.0-alpha.2',
         added: [
-            'Official Homebrew tap (`bishwajitcadhikary/telpora`) with `telpora` CLI formula and `telpora-desktop` macOS cask.',
+            'Official Homebrew tap (`telpora/telpora`) with `telpora` CLI formula and `telpora-desktop` macOS cask.',
             'Native `MAIL_MAILER=smtp` transport (`lettre` + `rustls`) alongside Resend and AWS SES.',
             'Full multi-page marketing site, 19-page interactive Documentation Portal with `Cmd+K` search, competitor comparisons, live `/status`, blog, and support center.',
             'Parallel prebuilt server binary workflow producing fast multi-arch Docker images (`console` and `edge`).',
@@ -40,7 +40,7 @@ export const CHANGELOG_RELEASES: ChangelogRelease[] = [
         title: 'Unified Desktop Workbench, Local Breakpoints, 14 Decoders & MCP Server',
         summary:
             'First end-to-end alpha spanning all 12 architecture phases: WSS + Yamux tunnel engine, Desktop Workbench + Menu Bar Tray, Local Inspector, Cloud Webhook Inbox, and MCP integration.',
-        tagUrl: 'https://github.com/bishwajitcadhikary/telpora/releases/tag/v0.1.0-alpha.1',
+        tagUrl: 'https://github.com/telpora/telpora/releases/tag/v0.1.0-alpha.1',
         added: [
             'Multiplexed WSS + Yamux binary wire protocol supporting HTTP/1.1, WebSockets, SSE, Static Folders, and concurrent raw TCP.',
             'Cross-platform Tauri v2 Desktop Workbench with 9+ views, Menu Bar Tray, CodeMirror payload editor, and bundled CLI sidecar.',

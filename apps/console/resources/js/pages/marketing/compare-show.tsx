@@ -52,7 +52,9 @@ export default function CompareShowPage({ slug, appHost, appVersion }: CompareSh
                             <thead>
                                 <tr className="border-b border-border text-xs">
                                     <th className="px-5 py-4 font-medium text-muted-foreground">Dimension</th>
-                                    <th className="bg-muted/50 px-5 py-4 font-semibold text-foreground">Telpora</th>
+                                    <th className="bg-brand-accent-soft px-5 py-4 font-semibold text-foreground">
+                                        Telpora
+                                    </th>
                                     <th className="px-5 py-4 font-medium text-muted-foreground">{profile.name}</th>
                                 </tr>
                             </thead>
@@ -60,7 +62,7 @@ export default function CompareShowPage({ slug, appHost, appVersion }: CompareSh
                                 {profile.rows.map((row) => (
                                     <tr key={row.criterion} className="align-top">
                                         <td className="px-5 py-4 font-medium text-foreground">{row.criterion}</td>
-                                        <td className="bg-muted/30 px-5 py-4 text-foreground">
+                                        <td className="bg-brand-accent-soft/45 px-5 py-4 text-foreground">
                                             <InlineRichText text={row.telpora} />
                                         </td>
                                         <td className="px-5 py-4 text-muted-foreground">

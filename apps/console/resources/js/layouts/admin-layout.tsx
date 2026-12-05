@@ -1,17 +1,6 @@
 import { Link, router, usePage } from '@inertiajs/react';
 import { Button } from '@telpora/ui/button';
-import {
-    Activity,
-    ArrowLeft,
-    Building2,
-    FileClock,
-    Layers,
-    LogOut,
-    Megaphone,
-    Settings,
-    Shield,
-    Users,
-} from 'lucide-react';
+import { Activity, ArrowLeft, Building2, FileClock, Layers, LogOut, Megaphone, Settings, Users } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import { type NavGroup, PageShell } from '@/layouts/page-shell';
@@ -51,11 +40,6 @@ export function AdminLayout({ title, description, actions, children }: Props) {
     return (
         <PageShell
             brandHref="/admin/tunnels"
-            brandIcon={
-                <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-destructive text-destructive-foreground">
-                    <Shield className="size-3.5" />
-                </span>
-            }
             brandLabel="Telpora Admin"
             navGroups={ADMIN_NAV_GROUPS}
             title={title}

@@ -17,22 +17,20 @@ export function HeroMaskLine({
     const prefersReduced = useReducedMotion();
 
     return (
-        <span className={`block overflow-hidden pb-[0.06em] ${className}`}>
-            <motion.span
-                className="block"
-                initial={prefersReduced ? false : { y: '102%' }}
-                animate={{ y: '0%' }}
-                transition={{ duration: 0.7, delay, ease: ENTER_EASE }}
-            >
-                {children}
-            </motion.span>
-        </span>
+        <motion.span
+            className={`block ${className}`}
+            initial={prefersReduced ? false : { opacity: 0.9, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.28, delay: Math.min(delay, 0.08), ease: ENTER_EASE }}
+        >
+            {children}
+        </motion.span>
     );
 }
 
 export function HeroSettle({
     children,
-    delay = 0.24,
+    delay = 0.08,
     className = '',
 }: {
     children: ReactNode;
@@ -44,9 +42,9 @@ export function HeroSettle({
     return (
         <motion.div
             className={className}
-            initial={prefersReduced ? false : { opacity: 0, y: 12 }}
+            initial={prefersReduced ? false : { opacity: 0.94, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.52, delay, ease: ENTER_EASE }}
+            transition={{ duration: 0.28, delay: Math.min(delay, 0.12), ease: ENTER_EASE }}
         >
             {children}
         </motion.div>
@@ -59,9 +57,9 @@ export function HeroFrameSettle({ children, className = '' }: { children: ReactN
     return (
         <motion.div
             className={className}
-            initial={prefersReduced ? false : { scale: 0.975, y: 16 }}
+            initial={prefersReduced ? false : { scale: 0.988, y: 8 }}
             animate={{ scale: 1, y: 0 }}
-            transition={{ duration: 0.9, delay: 0.12, ease: ENTER_EASE }}
+            transition={{ duration: 0.42, delay: 0.05, ease: ENTER_EASE }}
         >
             {children}
         </motion.div>

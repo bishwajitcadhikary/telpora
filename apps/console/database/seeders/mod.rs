@@ -19,7 +19,7 @@ pub async fn seed_plans() -> laravel::Result<()> {
         create!(Plan {
             slug: "free",
             name: "Free",
-            description: Some("Personal tunneling with HTTP/WS/SSE support and anti-phishing interstitial."),
+            description: Some("Personal HTTPS, WebSocket, and SSE tunnels with local inspection and breakpoints."),
             is_default: true,
             max_concurrent_tunnels: 2,
             max_reserved_subdomains: 1,
@@ -69,7 +69,7 @@ pub async fn seed_plans() -> laravel::Result<()> {
         create!(Plan {
             slug: "custom",
             name: "Custom",
-            description: Some("Admin-assigned enterprise tier with custom workspace overrides."),
+            description: Some("Dedicated edge quotas, extended webhook retention, and priority engineering support."),
             is_default: false,
             max_concurrent_tunnels: 0,
             max_reserved_subdomains: 100,

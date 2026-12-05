@@ -28,6 +28,12 @@ export function HeroSignalCanvas() {
         const pointer = { x: -9999, y: -9999, active: false };
         let pulses: Pulse[] = [];
 
+        const scheduleNext = () => {
+            if (!prefersReduced && visible && rafId === 0) {
+                rafId = window.requestAnimationFrame(draw);
+            }
+        };
+
         const spawnPulses = (w: number, h: number) => {
             const cols = Math.max(4, Math.floor(w / GRID));
             const rows = Math.max(4, Math.floor(h / GRID));
@@ -74,7 +80,14 @@ export function HeroSignalCanvas() {
 
         const observer = new IntersectionObserver(
             (entries) => {
-                visible = entries[0]?.isIntersecting ?? true;
+                const nextVisible = entries[0]?.isIntersecting ?? true;
+                visible = nextVisible;
+                if (!visible && rafId !== 0) {
+                    window.cancelAnimationFrame(rafId);
+                    rafId = 0;
+                } else if (visible) {
+                    scheduleNext();
+                }
             },
             { threshold: 0.02 },
         );
@@ -83,8 +96,8 @@ export function HeroSignalCanvas() {
         window.addEventListener('pointermove', onPointerMove, { passive: true });
 
         const draw = () => {
+            rafId = 0;
             if (!visible) {
-                rafId = window.requestAnimationFrame(draw);
                 return;
             }
 
@@ -180,9 +193,7 @@ export function HeroSignalCanvas() {
                 }
             }
 
-            if (!prefersReduced) {
-                rafId = window.requestAnimationFrame(draw);
-            }
+            scheduleNext();
         };
 
         draw();

@@ -11,9 +11,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/bishwajitcadhikary/telpora/releases"><img src="https://img.shields.io/github/v/release/bishwajitcadhikary/telpora?include_prereleases&label=release&style=flat-square" alt="Release" /></a>
+  <a href="https://github.com/telpora/telpora/releases"><img src="https://img.shields.io/github/v/release/telpora/telpora?include_prereleases&label=release&style=flat-square" alt="Release" /></a>
   <a href="LICENSE.md"><img src="https://img.shields.io/badge/license-FSL--1.1--Apache--2.0-84cc16?style=flat-square" alt="License: FSL-1.1-Apache-2.0" /></a>
-  <a href="https://telpora.frolax.agency"><img src="https://img.shields.io/badge/cloud-telpora.frolax.agency-18181b?style=flat-square" alt="Telpora Cloud" /></a>
+  <a href="https://telpora.com"><img src="https://img.shields.io/badge/cloud-telpora.com-18181b?style=flat-square" alt="Telpora Cloud" /></a>
 </p>
 
 ---
@@ -34,7 +34,7 @@
 
 ### 1. Install Desktop App or CLI
 
-Download the latest alpha installers (macOS `.dmg`, Windows `.msi`/`.exe`, Linux `.AppImage`/`.deb`) or standalone CLI binaries from [**GitHub Releases**](https://github.com/bishwajitcadhikary/telpora/releases).
+Download the latest alpha installers (macOS `.dmg`, Windows `.msi`/`.exe`, Linux `.AppImage`/`.deb`) or standalone CLI binaries from [**GitHub Releases**](https://github.com/telpora/telpora/releases).
 
 ### 2. Sign In & Share a Local App
 
@@ -76,8 +76,8 @@ telpora mcp-expose --bearer my-secret -- node dist/mcp-server.js
 
 Telpora Console and Edge publish multi-arch (`linux/amd64`, `linux/arm64`) images to GHCR:
 
-- `ghcr.io/bishwajitcadhikary/telpora-console`
-- `ghcr.io/bishwajitcadhikary/telpora-edge`
+- `ghcr.io/telpora/telpora-console`
+- `ghcr.io/telpora/telpora-edge`
 
 See [`infra/docker/docker-compose.prod.yml`](infra/docker/docker-compose.prod.yml) and [`infra/runbook.md`](infra/runbook.md) for full production deployment instructions with Caddy On-Demand TLS, PostgreSQL, and Redis.
 

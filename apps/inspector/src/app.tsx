@@ -228,14 +228,31 @@ export function App() {
         <div class="flex h-full flex-col bg-background text-foreground">
             <header class="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-card px-4 py-2.5">
                 <div class="flex items-center gap-3">
-                    <div class="flex items-center gap-2">
+                    <div class="flex items-center gap-2.5">
+                        <svg
+                            viewBox="0 12 64 36"
+                            class="inline-block h-5 w-9 shrink-0 text-foreground"
+                            fill="none"
+                            aria-hidden="true"
+                        >
+                            <path
+                                d="M15 36 A17 17 0 0 1 49 36 Z M27.8 27.5 a4.2 4.2 0 1 0 8.4 0 a4.2 4.2 0 1 0 -8.4 0"
+                                fill="var(--brand-lime, #c4e58a)"
+                                fill-rule="evenodd"
+                            />
+                            <rect x="8" y="33.4" width="48" height="7.6" rx="3.8" fill="currentColor" />
+                        </svg>
+                        <span class="text-sm font-semibold tracking-tight lowercase">telpora</span>
+                        <span class="rounded-full border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                            Inspector
+                        </span>
                         <span
                             class={cn(
                                 'h-2 w-2 rounded-full',
                                 wsConnected ? 'bg-accent' : 'bg-amber-400',
                             )}
+                            title={wsConnected ? 'Connected' : 'Reconnecting'}
                         />
-                        <span class="text-sm font-semibold tracking-tight">Telpora Inspector</span>
                     </div>
                     <div
                         role="group"

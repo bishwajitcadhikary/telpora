@@ -2,15 +2,14 @@ import { Check, Copy, Lock, Play, ShieldAlert, ShieldCheck, Terminal, Unlock } f
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { useEffect, useRef, useState } from 'react';
 
-import { InspectorReplica } from '@/components/marketing/app-replicas/inspector-replica';
-import { InterceptReplica } from '@/components/marketing/app-replicas/intercept-replica';
 import { BrandIcon } from '@/components/marketing/brand-icon';
+import { EDGE_PIPELINE_STAGES } from '@/content/edge-pipeline';
 
 interface PinnedChaptersProps {
     tunnelDomain?: string;
 }
 
-type ChapterId = 'share' | 'intercept' | 'policies' | 'mcp';
+type ChapterId = 'share' | 'policies' | 'mcp';
 
 const CHAPTERS: Array<{
     id: ChapterId;
@@ -24,28 +23,20 @@ const CHAPTERS: Array<{
         num: '01',
         title: 'Zero-config local share',
         summary:
-            'Run telpora share inside any Laravel Herd, Valet, Vite, or Docker project — Telpora detects hostnames, pairs Vite HMR automatically, and prints a QR code.',
+            'Run telpora share inside any Laravel Herd, Valet, Vite, or Docker project — Telpora detects hostnames, pairs Vite HMR automatically, and prints a mobile QR code.',
         detail: 'Single outbound TLS 1.3 WebSocket + Yamux session. Zero router port forwarding or YAML boilerplate.',
     },
     {
-        id: 'intercept',
-        num: '02',
-        title: 'Breakpoints, mocks & response diff',
-        summary:
-            'Pause live webhook deliveries before they hit localhost, mutate headers or JSON in place, short-circuit with local mock rules, or replay and diff responses.',
-        detail: 'Export any captured request to cURL, HTTPie, fetch(), Pest, Rust reqwest, HAR, or redacted AI Markdown.',
-    },
-    {
         id: 'policies',
-        num: '03',
+        num: '02',
         title: '7-stage edge security pipeline',
         summary:
-            'Reject forged webhook signatures, blocked CIDR ranges, and request bursts at the Rust edge — before a single byte crosses into your laptop.',
-        detail: 'Deterministic evaluation order: IP/CIDR, Rate Limit, Basic Auth, Bearer Token, Webhook HMAC, Email OTP, and OAuth/OIDC.',
+            'Reject forged webhook signatures, blocked CIDR ranges, oversized payloads, and request bursts at the Rust edge — before a single byte reaches localhost.',
+        detail: 'Deterministic order: Lookup, CIDR/Presets, Rate Limit, Interstitial, Webhook HMAC, Auth Gate, Header Rewrite.',
     },
     {
         id: 'mcp',
-        num: '04',
+        num: '03',
         title: 'AI agents & secret-redacted MCP',
         summary:
             'Connect Cursor or Claude Code directly to your live tunnel daemon via telpora mcp. Authorization headers, cookies, and API keys scrub automatically.',
@@ -53,7 +44,7 @@ const CHAPTERS: Array<{
     },
 ];
 
-// Deterministic 15x15 QR pattern matrix for authentic crisp preview
+// Deterministic 15x15 QR pattern matrix for crisp preview
 const QR_ROWS = [
     '111110101011111',
     '100010010010001',
@@ -156,23 +147,25 @@ function CliShareStage({ tunnelDomain }: { tunnelDomain: string }) {
     };
 
     return (
-        <div className="overflow-hidden rounded-3xl border border-white/10 bg-[#101010] text-white shadow-[0_24px_64px_rgba(0,0,0,0.22)]">
+        <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#101010] text-white shadow-[0_24px_64px_rgba(0,0,0,0.22)]">
             {/* Terminal Chrome & Preset Selector */}
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#151515] px-4 py-3">
-                <div className="flex items-center gap-2 font-mono text-xs text-white/75">
+                <div className="flex items-center gap-2 font-mono text-xs text-white/80">
                     <Terminal className="size-3.5 text-[#c4e58a]" />
                     <span>telpora-cli</span>
                 </div>
-                <div className="flex flex-wrap gap-1">
+                <div role="tablist" aria-label="CLI command presets" className="flex flex-wrap gap-1">
                     {(['share', 'tcp', 'up', 'mcp'] as const).map((key) => (
                         <button
                             key={key}
                             type="button"
+                            role="tab"
+                            aria-selected={preset === key}
                             onClick={() => setPreset(key)}
                             className={`rounded-full px-2.5 py-1 font-mono text-[11px] transition-colors ${
                                 preset === key
-                                    ? 'bg-white text-black font-semibold'
-                                    : 'bg-white/[0.05] text-white/60 hover:text-white'
+                                    ? 'bg-[#c4e58a] font-semibold text-[#12180b]'
+                                    : 'bg-white/[0.06] text-white/70 hover:text-white'
                             }`}
                         >
                             {presets[key].label}
@@ -202,8 +195,8 @@ function CliShareStage({ tunnelDomain }: { tunnelDomain: string }) {
                                 line.tone === 'lime'
                                     ? 'text-[#c4e58a]'
                                     : line.tone === 'white'
-                                      ? 'text-white/90'
-                                      : 'text-white/55'
+                                      ? 'text-white/95'
+                                      : 'text-white/65'
                             }
                         >
                             {line.text}
@@ -214,14 +207,14 @@ function CliShareStage({ tunnelDomain }: { tunnelDomain: string }) {
                 {/* Live Endpoint + Crisp Deterministic QR Card */}
                 <div className="mt-5 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-white/10 bg-[#161616] p-4">
                     <div className="min-w-0 flex-1 space-y-1.5">
-                        <p className="font-sans text-[11px] font-medium uppercase tracking-wider text-white/45">
+                        <p className="font-sans text-[11px] font-medium uppercase tracking-wider text-white/60">
                             Live Tunnel Endpoint
                         </p>
                         <p className="truncate font-mono text-sm font-medium text-[#c4e58a]">{current.url}</p>
                         <button
                             type="button"
                             onClick={handleCopy}
-                            className="mt-1 inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.05] px-3 py-1 font-sans text-xs font-medium text-white transition-colors hover:bg-white/12"
+                            className="mt-1 inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-3 py-1 font-sans text-xs font-medium text-white transition-colors hover:bg-white/12"
                         >
                             {copied ? <Check className="size-3 text-[#c4e58a]" /> : <Copy className="size-3" />}
                             {copied ? 'Copied URL' : 'Copy Endpoint'}
@@ -254,8 +247,8 @@ function CliShareStage({ tunnelDomain }: { tunnelDomain: string }) {
                                 )}
                             </svg>
                         </div>
-                        <div className="hidden text-[11px] leading-snug text-white/50 sm:block">
-                            <p className="font-sans font-medium text-white/85">Scan on phone</p>
+                        <div className="hidden text-[11px] leading-snug text-white/65 sm:block">
+                            <p className="font-sans font-medium text-white/90">Scan on phone</p>
                             <p className="font-sans">Instant mobile test</p>
                         </div>
                     </div>
@@ -264,22 +257,6 @@ function CliShareStage({ tunnelDomain }: { tunnelDomain: string }) {
         </div>
     );
 }
-
-interface PolicyStage {
-    num: string;
-    name: string;
-    detail: string;
-}
-
-const POLICY_STAGES: PolicyStage[] = [
-    { num: '01', name: 'IP / CIDR Allowlist', detail: 'Matches source IP against workspace CIDR ranges' },
-    { num: '02', name: 'Edge Rate Limit', detail: 'Redis token-bucket sliding window per tunnel' },
-    { num: '03', name: 'Basic Auth', detail: 'Constant-time credential check before forwarding' },
-    { num: '04', name: 'Bearer Token', detail: 'SHA-256 scoped token check for API & MCP routes' },
-    { num: '05', name: 'Webhook HMAC', detail: 'Stripe / GitHub / Shopify / Slack / Paddle signature check' },
-    { num: '06', name: 'Email OTP Gate', detail: 'Signed httponly verification cookie for client previews' },
-    { num: '07', name: 'OAuth / OIDC Gate', detail: 'Workspace SSO policy for staging environments' },
-];
 
 type PacketPresetId = 'stripe_valid' | 'hmac_forged' | 'cidr_denied' | 'rate_burst';
 
@@ -307,23 +284,23 @@ const PACKET_PRESETS: PacketPreset[] = [
         summary: 'POST /webhooks/stripe · tampered payload body',
         failAtIdx: 4,
         resultCode: '401 Unauthorized',
-        resultMessage: 'Blocked at Stage 05 (Webhook HMAC) · zero bytes sent to localhost',
+        resultMessage: 'Blocked at Stage 05 (Edge Webhook HMAC) · zero bytes sent to localhost',
     },
     {
         id: 'cidr_denied',
         label: 'Denied CIDR',
         summary: 'GET /admin · source IP 198.51.100.44',
-        failAtIdx: 0,
+        failAtIdx: 1,
         resultCode: '403 Forbidden',
-        resultMessage: 'Blocked at Stage 01 (IP/CIDR Allowlist) · dropped at edge in 0.4ms',
+        resultMessage: 'Blocked at Stage 02 (IP CIDR & Presets) · dropped at edge in 0.4ms',
     },
     {
         id: 'rate_burst',
         label: 'Rate Burst (148 rpm)',
         summary: 'POST /api/search · exceeded 120 rpm bucket',
-        failAtIdx: 1,
+        failAtIdx: 2,
         resultCode: '429 Too Many Requests',
-        resultMessage: 'Blocked at Stage 02 (Edge Rate Limit) · Retry-After: 14s',
+        resultMessage: 'Blocked at Stage 03 (Payload & Rate Limit) · Retry-After: 14s',
     },
 ];
 
@@ -334,7 +311,7 @@ function PolicyGauntletStage() {
     const [runNonce, setRunNonce] = useState<number>(0);
 
     const preset = PACKET_PRESETS.find((p) => p.id === activePresetId) ?? PACKET_PRESETS[0];
-    const stopIdx = preset.failAtIdx !== null ? preset.failAtIdx : POLICY_STAGES.length;
+    const stopIdx = preset.failAtIdx !== null ? preset.failAtIdx : EDGE_PIPELINE_STAGES.length;
 
     useEffect(() => {
         if (prefersReduced) {
@@ -358,10 +335,10 @@ function PolicyGauntletStage() {
     const blocked = preset.failAtIdx !== null && finished;
 
     return (
-        <div className="overflow-hidden rounded-3xl border border-white/10 bg-[#101010] p-5 text-white shadow-[0_24px_64px_rgba(0,0,0,0.22)] sm:p-6">
+        <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#101010] p-5 text-white shadow-[0_24px_64px_rgba(0,0,0,0.22)] sm:p-6">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-4">
                 <div>
-                    <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-white/45">
+                    <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-white/60">
                         Interactive Packet Gauntlet
                     </p>
                     <p className="mt-0.5 text-sm font-semibold text-white">Send a test request through telpora-edge</p>
@@ -384,6 +361,7 @@ function PolicyGauntletStage() {
                         <button
                             key={item.id}
                             type="button"
+                            aria-pressed={selected}
                             onClick={() => {
                                 setActivePresetId(item.id);
                                 setRunNonce((n) => n + 1);
@@ -393,7 +371,7 @@ function PolicyGauntletStage() {
                                     ? item.failAtIdx !== null
                                         ? 'border-red-400/60 bg-red-500/15 text-red-200'
                                         : 'border-[#c4e58a]/65 bg-[#c4e58a]/15 text-[#c4e58a]'
-                                    : 'border-white/10 bg-white/[0.03] text-white/65 hover:text-white'
+                                    : 'border-white/10 bg-white/[0.03] text-white/70 hover:text-white'
                             }`}
                         >
                             {item.label}
@@ -402,11 +380,11 @@ function PolicyGauntletStage() {
                 })}
             </div>
 
-            <p className="mt-3 font-mono text-[11px] text-white/55">{preset.summary}</p>
+            <p className="mt-3 font-mono text-[11px] text-white/65">{preset.summary}</p>
 
-            {/* 7 Ordered Policy Stage Rows */}
+            {/* 7 Canonical Ordered Policy Stage Rows */}
             <div className="mt-4 space-y-1.5">
-                {POLICY_STAGES.map((stage, idx) => {
+                {EDGE_PIPELINE_STAGES.map((stage, idx) => {
                     const isFailed = preset.failAtIdx === idx && cursorIdx >= idx;
                     const isPassed =
                         (preset.failAtIdx === null && cursorIdx >= idx) ||
@@ -415,28 +393,28 @@ function PolicyGauntletStage() {
 
                     return (
                         <div
-                            key={stage.num}
+                            key={stage.step}
                             className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2 font-mono text-xs transition-all duration-200 ${
                                 isFailed
                                     ? 'border-red-400/60 bg-red-500/15 text-red-200'
                                     : isPassed
                                       ? 'border-[#c4e58a]/35 bg-[#c4e58a]/[0.08] text-white'
                                       : isSkipped
-                                        ? 'border-white/5 bg-transparent text-white/25'
-                                        : 'border-white/8 bg-white/[0.02] text-white/55'
+                                        ? 'border-white/5 bg-transparent text-white/35'
+                                        : 'border-white/8 bg-white/[0.02] text-white/65'
                             }`}
                         >
                             <div className="flex min-w-0 items-center gap-3">
                                 <span
-                                    className={`text-[10px] ${
-                                        isFailed ? 'text-red-300' : isPassed ? 'text-[#c4e58a]' : 'text-white/35'
+                                    className={`text-[11px] ${
+                                        isFailed ? 'text-red-300' : isPassed ? 'text-[#c4e58a]' : 'text-white/50'
                                     }`}
                                 >
-                                    {stage.num}
+                                    {stage.step}
                                 </span>
-                                <span className="font-sans text-xs font-medium">{stage.name}</span>
-                                <span className="hidden truncate font-sans text-[11px] text-white/45 sm:inline">
-                                    {stage.detail}
+                                <span className="font-sans text-xs font-medium">{stage.shortName}</span>
+                                <span className="hidden truncate font-sans text-[11px] text-white/60 sm:inline">
+                                    {stage.shortDetail}
                                 </span>
                             </div>
 
@@ -452,7 +430,7 @@ function PolicyGauntletStage() {
             <div
                 className={`mt-4 flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 font-mono text-xs transition-colors ${
                     !finished
-                        ? 'border-white/10 bg-white/[0.03] text-white/60'
+                        ? 'border-white/10 bg-white/[0.03] text-white/65'
                         : blocked
                           ? 'border-red-400/50 bg-red-500/12 text-red-200'
                           : 'border-[#c4e58a]/50 bg-[#c4e58a]/12 text-[#c4e58a]'
@@ -524,12 +502,12 @@ function McpConsoleStage() {
     const current = payloads[tool];
 
     return (
-        <div className="overflow-hidden rounded-3xl border border-white/10 bg-[#101010] p-5 text-white shadow-[0_24px_64px_rgba(0,0,0,0.22)] sm:p-6">
+        <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#101010] p-5 text-white shadow-[0_24px_64px_rgba(0,0,0,0.22)] sm:p-6">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
                 <div className="flex items-center gap-2.5">
                     <BrandIcon name="cursor" alt="Cursor" className="size-4.5" onDarkSurface />
                     <BrandIcon name="claude-code" alt="Claude Code" className="size-4.5" />
-                    <span className="font-mono text-xs text-white/85">telpora mcp --read-only</span>
+                    <span className="font-mono text-xs text-white/90">telpora mcp --read-only</span>
                 </div>
                 <button
                     type="button"
@@ -545,7 +523,7 @@ function McpConsoleStage() {
                 </button>
             </div>
 
-            <div className="mt-4 flex flex-wrap gap-1.5">
+            <div role="tablist" aria-label="MCP tool calls" className="mt-4 flex flex-wrap gap-1.5">
                 {(
                     [
                         ['list', '1. traffic_list'],
@@ -556,11 +534,13 @@ function McpConsoleStage() {
                     <button
                         key={id}
                         type="button"
+                        role="tab"
+                        aria-selected={tool === id}
                         onClick={() => setTool(id)}
                         className={`rounded-full border px-3 py-1.5 font-mono text-xs transition-colors ${
                             tool === id
                                 ? 'border-[#c4e58a]/65 bg-[#c4e58a]/15 text-[#c4e58a]'
-                                : 'border-white/10 bg-white/[0.03] text-white/65 hover:text-white'
+                                : 'border-white/10 bg-white/[0.03] text-white/70 hover:text-white'
                         }`}
                     >
                         {label}
@@ -569,13 +549,13 @@ function McpConsoleStage() {
             </div>
 
             <div className="mt-4 rounded-2xl border border-white/10 bg-[#0a0a0a] p-4 font-mono text-xs">
-                <p className="text-white/45">
+                <p className="text-white/60">
                     <span className="text-[#c4e58a]">→</span> {current.call}
                 </p>
-                <pre className="mt-3 overflow-x-auto leading-6 text-white/85">{current.response}</pre>
+                <pre className="mt-3 overflow-x-auto leading-6 text-white/90">{current.response}</pre>
             </div>
 
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-white/50">
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-white/60">
                 <span>$ telpora ai install-mcp cursor --read-only</span>
                 <span className="text-[#c4e58a]">18 tools · stdio + HTTP</span>
             </div>
@@ -583,13 +563,11 @@ function McpConsoleStage() {
     );
 }
 
-export function PinnedChapters({ tunnelDomain = 'telpora.qzz.io' }: PinnedChaptersProps) {
+export function PinnedChapters({ tunnelDomain = 'tlpr.cc' }: PinnedChaptersProps) {
     const prefersReduced = useReducedMotion();
     const [activeId, setActiveId] = useState<ChapterId>('share');
-    const [inspectSubTab, setInspectSubTab] = useState<'intercept' | 'diff'>('intercept');
     const chapterRefs = useRef<Record<ChapterId, HTMLButtonElement | null>>({
         share: null,
-        intercept: null,
         policies: null,
         mcp: null,
     });
@@ -617,9 +595,9 @@ export function PinnedChapters({ tunnelDomain = 'telpora.qzz.io' }: PinnedChapte
     }, []);
 
     return (
-        <div className="mt-14 grid items-start gap-10 lg:grid-cols-12">
-            {/* Left Scroll Column: 4 Narrative Chapters */}
-            <div className="space-y-4 lg:col-span-5 lg:space-y-12 lg:pb-16">
+        <div className="mt-12 grid items-start gap-8 lg:grid-cols-12 lg:gap-10">
+            {/* Left Scroll Column: 3 Narrative Chapters */}
+            <div className="space-y-4 lg:col-span-5 lg:space-y-10 lg:pb-12">
                 {CHAPTERS.map((chapter) => {
                     const selected = activeId === chapter.id;
                     return (
@@ -630,23 +608,24 @@ export function PinnedChapters({ tunnelDomain = 'telpora.qzz.io' }: PinnedChapte
                             }}
                             data-chapter-id={chapter.id}
                             type="button"
+                            aria-pressed={selected}
                             onClick={() => setActiveId(chapter.id)}
-                            className={`relative block w-full overflow-hidden rounded-3xl border p-6 text-left transition-all duration-300 ${
+                            className={`relative block w-full overflow-hidden rounded-2xl border p-6 text-left transition-all duration-300 ${
                                 selected
                                     ? 'border-foreground/20 bg-card shadow-[0_14px_34px_-16px_rgba(0,0,0,0.12)] dark:shadow-[0_16px_40px_-16px_rgba(0,0,0,0.55)]'
-                                    : 'border-border/50 bg-transparent opacity-70 hover:opacity-100 hover:bg-card/50'
+                                    : 'border-border/60 bg-transparent opacity-75 hover:bg-card/50 hover:opacity-100'
                             }`}
                         >
                             {selected ? (
                                 <motion.span
                                     layoutId="pinned-chapter-rail"
                                     transition={{ duration: 0.28, ease: [0.2, 0.8, 0.2, 1] }}
-                                    className="absolute top-4 bottom-4 left-0 w-[3px] rounded-r-full bg-brand-accent"
+                                    className="absolute top-4 bottom-4 left-0 w-[3px] rounded-r-full bg-brand-lime"
                                 />
                             ) : null}
 
                             <div className="flex items-baseline gap-3">
-                                <span className="font-mono text-xs text-muted-foreground">{chapter.num}</span>
+                                <span className="font-mono text-xs text-brand-moss">{chapter.num}</span>
                                 <h3 className="text-lg font-semibold tracking-tight text-foreground">
                                     {chapter.title}
                                 </h3>
@@ -654,7 +633,7 @@ export function PinnedChapters({ tunnelDomain = 'telpora.qzz.io' }: PinnedChapte
                             <p className="mt-2.5 pl-7 text-sm leading-relaxed text-muted-foreground">
                                 {chapter.summary}
                             </p>
-                            <p className="mt-3 pl-7 font-mono text-[11px] leading-relaxed text-muted-foreground/80">
+                            <p className="mt-3 pl-7 font-mono text-[11px] leading-relaxed text-muted-foreground/85">
                                 {chapter.detail}
                             </p>
                         </button>
@@ -674,43 +653,6 @@ export function PinnedChapters({ tunnelDomain = 'telpora.qzz.io' }: PinnedChapte
                             transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
                         >
                             <CliShareStage tunnelDomain={tunnelDomain} />
-                        </motion.div>
-                    ) : null}
-
-                    {activeId === 'intercept' ? (
-                        <motion.div
-                            key="stage-intercept"
-                            initial={prefersReduced ? false : { opacity: 0, y: 12 }}
-                            animate={{ opacity: 1, y: 0 }}
-                            exit={prefersReduced ? undefined : { opacity: 0, y: -10 }}
-                            transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
-                            className="space-y-4"
-                        >
-                            <div className="inline-flex rounded-full border border-border bg-card p-1 text-xs">
-                                <button
-                                    type="button"
-                                    onClick={() => setInspectSubTab('intercept')}
-                                    className={`rounded-full px-3.5 py-1.5 font-medium transition-colors ${
-                                        inspectSubTab === 'intercept'
-                                            ? 'bg-primary text-primary-foreground'
-                                            : 'text-muted-foreground hover:text-foreground'
-                                    }`}
-                                >
-                                    Live Breakpoints &amp; Mocks
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={() => setInspectSubTab('diff')}
-                                    className={`rounded-full px-3.5 py-1.5 font-medium transition-colors ${
-                                        inspectSubTab === 'diff'
-                                            ? 'bg-primary text-primary-foreground'
-                                            : 'text-muted-foreground hover:text-foreground'
-                                    }`}
-                                >
-                                    Replay Diff &amp; 7 Exporters
-                                </button>
-                            </div>
-                            {inspectSubTab === 'intercept' ? <InterceptReplica /> : <InspectorReplica />}
                         </motion.div>
                     ) : null}
 

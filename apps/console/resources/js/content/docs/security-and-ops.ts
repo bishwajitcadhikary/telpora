@@ -277,7 +277,7 @@ telpora share 8000 --subdomain billing-hooks \\
                 type: 'code',
                 language: 'bash',
                 title: 'Inspect workspace identity and quotas',
-                code: `curl -fsSL https://app.telpora.dev/api/v1/whoami \\
+                code: `curl -fsSL https://telpora.com/api/v1/whoami \\
   -H "Authorization: Bearer $TELPORA_TOKEN" | jq`,
             },
         ],

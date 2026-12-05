@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::ManagerExt;
 use telpora_client::api_client::{ClientLatestInfo, ControlPlaneApi};
 use telpora_client::cli_installer::{CliInstallStatus, check_cli_status, install_bundled_cli, uninstall_bundled_cli};
@@ -158,6 +158,7 @@ pub async fn settings_save(
     }
 
     cfg.save().map_err(|e| format!("Failed saving config.toml: {e}"))?;
+    let _ = app.emit("settings://updated", ());
     settings_get(app, state).await
 }
 

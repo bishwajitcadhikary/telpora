@@ -36,6 +36,10 @@
     --color-warning: var(--warning);
     --color-brand-accent: var(--brand-accent);
     --color-brand-accent-foreground: var(--brand-accent-foreground);
+    --color-brand-lime: var(--brand-lime);
+    --color-brand-lime-foreground: var(--brand-lime-foreground);
+    --color-brand-moss: var(--brand-moss);
+    --color-brand-accent-soft: var(--brand-accent-soft);
     --color-accent-foreground: var(--accent-foreground);
     --color-accent: var(--accent);
     --color-muted-foreground: var(--muted-foreground);

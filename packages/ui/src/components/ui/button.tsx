@@ -10,6 +10,8 @@ const buttonVariants = cva(
         default: "bg-primary text-primary-foreground hover:bg-primary/85",
         accent:
           "rounded-xl bg-brand-accent text-brand-accent-foreground font-semibold hover:brightness-105",
+        lime:
+          "bg-brand-lime text-brand-lime-foreground font-semibold hover:brightness-95",
         outline:
           "border-border bg-transparent text-foreground/85 hover:bg-foreground/[0.05] hover:text-foreground aria-expanded:bg-muted",
         secondary:

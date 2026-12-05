@@ -199,7 +199,7 @@ telpora up --config ./deploy/telpora.staging.toml -d`,
                 type: 'code',
                 language: 'toml',
                 title: '~/.config/telpora/config.toml',
-                code: `control_url = "https://app.telpora.dev"
+                code: `control_url = "https://telpora.com"
 default_region = "auto"
 inspector_port = 4040
 max_logged_requests = 250

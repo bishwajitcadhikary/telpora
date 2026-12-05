@@ -68,4 +68,4 @@ Unless required by applicable law or agreed to in writing, software distributed 
 
 ## Commercial Licensing
 
-For commercial SaaS, white-label, or managed-service licensing inquiries, contact the Licensor via https://github.com/bishwajitcadhikary/telpora.
+For commercial SaaS, white-label, or managed-service licensing inquiries, contact the Licensor via https://github.com/telpora/telpora.

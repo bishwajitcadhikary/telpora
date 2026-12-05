@@ -1,4 +1,5 @@
 import { Link, usePage } from '@inertiajs/react';
+import { TelporaMark } from '@telpora/ui/app-shell';
 import type { ReactNode } from 'react';
 
 import type { SharedPageProps } from '@/types/models';
@@ -19,12 +20,10 @@ export function AuthLayout({ title, description, children, footer }: Props) {
                 <div className="flex flex-col items-center gap-2 text-center">
                     <Link
                         href="/"
-                        className="inline-flex items-center gap-2.5 text-sm font-semibold tracking-tight text-foreground"
+                        className="inline-flex items-baseline gap-2 text-foreground transition-opacity hover:opacity-80"
                     >
-                        <span className="inline-flex size-8 items-center justify-center rounded-md bg-primary font-mono text-xs font-bold text-primary-foreground">
-                            T
-                        </span>
-                        <span>Telpora</span>
+                        <TelporaMark className="h-5 w-9 translate-y-[2px]" />
+                        <span className="text-[17px] font-semibold tracking-tight lowercase">telpora</span>
                     </Link>
                     <h1 className="pt-2 text-xl font-semibold tracking-tight text-foreground">{title}</h1>
                     {description && <p className="text-sm text-muted-foreground">{description}</p>}

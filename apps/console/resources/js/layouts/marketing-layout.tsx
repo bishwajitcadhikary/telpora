@@ -254,13 +254,18 @@ export function MarketingLayout({ children, appVersion }: MarketingLayoutProps) 
                         )}
                     </div>
 
-                    {/* Mobile Menu Controls */}
+                    {/* Mobile Menu Controls (44px accessible tap targets) */}
                     <div className="flex items-center gap-1 lg:hidden">
-                        <ThemeSwitcher />
+                        <ThemeSwitcher className="size-11" />
                         <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
                             <SheetTrigger
                                 render={
-                                    <Button variant="ghost" size="icon-sm" aria-label="Open navigation menu">
+                                    <Button
+                                        variant="ghost"
+                                        size="icon-lg"
+                                        aria-label="Open navigation menu"
+                                        className="size-11"
+                                    >
                                         <Menu className="size-5" />
                                     </Button>
                                 }
@@ -319,6 +324,22 @@ export function MarketingLayout({ children, appVersion }: MarketingLayoutProps) 
                                     </div>
 
                                     <div className="flex flex-col gap-2 border-t border-border pt-4">
+                                        <a
+                                            href={appConfig.githubUrl}
+                                            target="_blank"
+                                            rel="noreferrer"
+                                            className="mb-1 inline-flex items-center justify-between rounded-xl border border-border px-3 py-2.5 text-sm font-medium text-foreground transition-colors hover:bg-muted"
+                                        >
+                                            <span className="inline-flex items-center gap-2">
+                                                <GithubIcon className="size-4" />
+                                                GitHub Repository
+                                            </span>
+                                            {appVersion ? (
+                                                <span className="font-mono text-xs text-muted-foreground">
+                                                    v{appVersion}
+                                                </span>
+                                            ) : null}
+                                        </a>
                                         {auth?.user ? (
                                             <Button
                                                 nativeButton={false}

@@ -2,7 +2,9 @@ import { Link } from '@inertiajs/react';
 import { appConfig } from '@telpora/shared/config';
 import { ArrowRight } from 'lucide-react';
 
+import { ClosingCtaBand } from '@/components/marketing/closing-cta-band';
 import { InlineRichText } from '@/components/marketing/inline-rich-text';
+import { MarketingPageHero } from '@/components/marketing/marketing-page-hero';
 import { SeoHead } from '@/components/marketing/seo-head';
 import { MarketingLayout } from '@/layouts/marketing-layout';
 
@@ -22,30 +24,24 @@ export default function AboutPage({ appHost, appVersion, supportEmail }: AboutPa
                 appHost={appHost}
             />
 
-            <section className="pt-14 pb-20 sm:pt-20 sm:pb-28">
-                <div className="mx-auto max-w-3xl px-4 sm:px-6">
-                    <p className="text-xs font-medium uppercase tracking-[0.18em] text-muted-foreground">About</p>
-                    <h1 className="mt-3 text-4xl font-semibold tracking-tight text-foreground sm:text-5xl">
-                        Local developer infrastructure, built without shortcuts.
-                    </h1>
+            <MarketingPageHero
+                withCanvas={false}
+                eyebrow="About"
+                title="Local developer infrastructure, built in Rust."
+                description="Telpora is built by Frolax to give individual engineers and product teams a fast, inspectable, self-hostable tunneling platform written end to end in Rust."
+            >
+                <div className="max-w-3xl space-y-6 text-[15px] leading-7 text-muted-foreground">
+                    <p>
+                        Modern local development involves much more than forwarding port 3000. Engineers debug Stripe
+                        and GitHub webhooks, test SSE token streams from AI models, connect coding agents through MCP,
+                        share static previews with clients, and tunnel raw TCP databases — often while switching
+                        networks or laptops.
+                    </p>
+                    <p>
+                        <InlineRichText text="Instead of forcing you to bolt together a closed-source tunnel, a separate proxy for breakpoints, and a third-party webhook catcher, Telpora ships all of those primitives inside one unified Rust engine powering the CLI, native Desktop Workbench, Local Web Inspector, and Control Plane." />
+                    </p>
 
-                    <div className="mt-8 space-y-6 text-[15px] leading-7 text-muted-foreground">
-                        <p>
-                            Telpora is built by Frolax to give individual engineers and product teams a fast,
-                            inspectable, self-hostable tunneling platform written end to end in Rust.
-                        </p>
-                        <p>
-                            Modern local development involves much more than forwarding port 3000. Engineers debug
-                            Stripe and GitHub webhooks, test SSE token streams from AI models, connect coding agents
-                            through MCP, share static previews with clients, and tunnel raw TCP databases — often while
-                            switching networks or laptops.
-                        </p>
-                        <p>
-                            <InlineRichText text="Instead of forcing you to bolt together a closed-source tunnel, a separate proxy for breakpoints, and a third-party webhook catcher, Telpora ships all of those primitives inside one unified Rust engine powering the CLI, native Desktop Workbench, Local Web Inspector, and Control Plane." />
-                        </p>
-                    </div>
-
-                    <div className="mt-12 divide-y divide-border rounded-2xl border border-border bg-card px-6">
+                    <div className="mt-10 divide-y divide-border rounded-2xl border border-border bg-card px-6">
                         {[
                             {
                                 title: 'Local-first privacy',
@@ -69,7 +65,7 @@ export default function AboutPage({ appHost, appVersion, supportEmail }: AboutPa
                         ))}
                     </div>
 
-                    <div className="mt-10 flex flex-wrap items-center gap-6 text-sm">
+                    <div className="flex flex-wrap items-center gap-6 pt-2 text-sm">
                         <Link
                             href="/docs"
                             className="inline-flex items-center gap-1.5 font-medium text-foreground hover:opacity-70"
@@ -93,7 +89,9 @@ export default function AboutPage({ appHost, appVersion, supportEmail }: AboutPa
                         </a>
                     </div>
                 </div>
-            </section>
+            </MarketingPageHero>
+
+            <ClosingCtaBand />
         </MarketingLayout>
     );
 }

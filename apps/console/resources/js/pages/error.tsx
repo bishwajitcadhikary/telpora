@@ -1,4 +1,5 @@
 import { Head, Link } from '@inertiajs/react';
+import { TelporaMark } from '@telpora/ui/app-shell';
 import { ArrowLeft } from 'lucide-react';
 
 import { Badge } from '@telpora/ui/badge';
@@ -28,7 +29,15 @@ export default function ErrorPage({ error }: ErrorPageProps) {
         <>
             <Head title={`${error.status} — ${title}`} />
 
-            <main className="flex min-h-screen items-center justify-center bg-background px-6 py-16 text-foreground">
+            <main className="flex min-h-screen flex-col items-center justify-center gap-6 bg-background px-6 py-16 text-foreground">
+                <Link
+                    href="/"
+                    className="inline-flex items-baseline gap-2 text-foreground transition-opacity hover:opacity-80"
+                >
+                    <TelporaMark className="h-5 w-9 translate-y-[2px]" />
+                    <span className="text-[17px] font-semibold tracking-tight lowercase">telpora</span>
+                </Link>
+
                 <Card className="w-full max-w-md">
                     <CardHeader>
                         <div className="mb-2">

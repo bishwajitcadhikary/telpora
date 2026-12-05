@@ -26,7 +26,7 @@ async fn daemon_ipc_persists_rules_syncs_multiple_clients_and_recovers_vite_hot(
 
     // 1. Simulate a crashed Vite `public/hot` rewrite left behind from a previous SIGKILL.
     let fake_hot = temp_dir.join("hot");
-    fs::write(&fake_hot, "https://stale-tunnel.tpl.qd.je\n").expect("write stale hot");
+    fs::write(&fake_hot, "https://stale-tunnel.tlpr.cc\n").expect("write stale hot");
     record_vite_hot_journal(&fake_hot, "http://[::1]:5173\n").expect("record journal");
 
     // 2. Start daemon #1 (should auto-recover `hot` file on boot).
@@ -124,7 +124,7 @@ async fn daemon_ipc_persists_rules_syncs_multiple_clients_and_recovers_vite_hot(
         parent_entry_id: None,
         tunnel_key: "primary".to_owned(),
         scope_key: "http:demo".to_owned(),
-        public_url: "https://demo.tpl.qd.je".to_owned(),
+        public_url: "https://demo.tlpr.cc".to_owned(),
         local_target: "http://127.0.0.1:3000".to_owned(),
         kind: TrafficKind::Http,
         method: "POST".to_owned(),

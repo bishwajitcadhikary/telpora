@@ -190,7 +190,7 @@ interface DrainEvent {
     text: string;
 }
 
-export function EdgeNetworkMap({ tunnelDomain = 'telpora.dev' }: { tunnelDomain?: string }) {
+export function EdgeNetworkMap({ tunnelDomain = 'tlpr.cc' }: { tunnelDomain?: string }) {
     const prefersReduced = useReducedMotion();
     const [topology, setTopology] = useState<'cloud' | 'self-hosted'>('cloud');
     const [activeRegionId, setActiveRegionId] = useState<string>('eu-central');
@@ -352,11 +352,11 @@ export function EdgeNetworkMap({ tunnelDomain = 'telpora.dev' }: { tunnelDomain?
                             }`}
                         />
                     </span>
-                    <span className="font-mono text-xs text-white/85">
+                    <span className="font-mono text-xs text-white/90">
                         {topology === 'cloud' ? 'Telpora Managed Edge Mesh' : 'Self-Hosted Multi-Region Cluster'}
                     </span>
-                    <span className="hidden font-mono text-[11px] text-white/45 sm:inline">
-                        · 5 regions · Automatic On-Demand TLS
+                    <span className="hidden font-mono text-[11px] text-white/60 sm:inline">
+                        · Interactive failover simulation
                     </span>
                 </div>
 
@@ -506,7 +506,7 @@ export function EdgeNetworkMap({ tunnelDomain = 'telpora.dev' }: { tunnelDomain?
                                                 handleSelectRegion(region);
                                             }
                                         }}
-                                        className="cursor-pointer outline-none"
+                                        className="cursor-pointer rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#c4e58a]"
                                     >
                                         {isActive ? (
                                             <circle cx={region.x} cy={region.y} r="28" fill="url(#edge-node-glow)" />
@@ -594,7 +594,7 @@ export function EdgeNetworkMap({ tunnelDomain = 'telpora.dev' }: { tunnelDomain?
                                 );
                             })}
                         </div>
-                        <span className="font-mono text-[10px] text-white/40">Click any edge node to inspect</span>
+                        <span className="font-mono text-[11px] text-white/60">Click any edge node to inspect</span>
                     </div>
                 </div>
 
@@ -603,7 +603,7 @@ export function EdgeNetworkMap({ tunnelDomain = 'telpora.dev' }: { tunnelDomain?
                     <div className="space-y-4">
                         <div>
                             <div className="flex items-center justify-between">
-                                <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-white/45">
+                                <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-white/60">
                                     Active Edge Region
                                 </span>
                                 <span
@@ -629,13 +629,13 @@ export function EdgeNetworkMap({ tunnelDomain = 'telpora.dev' }: { tunnelDomain?
 
                         <div className="grid grid-cols-2 gap-2.5">
                             <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3">
-                                <p className="font-mono text-[10px] uppercase text-white/45">Edge RTT</p>
+                                <p className="font-mono text-[10px] uppercase text-white/60">Simulated RTT</p>
                                 <p className="mt-1 font-mono text-xl font-semibold text-[#c4e58a] tabular-nums">
                                     {activeRegion.rttMs}ms
                                 </p>
                             </div>
                             <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3">
-                                <p className="font-mono text-[10px] uppercase text-white/45">Yamux Sockets</p>
+                                <p className="font-mono text-[10px] uppercase text-white/60">Yamux Sockets</p>
                                 <p className="mt-1 font-mono text-xl font-semibold text-white tabular-nums">
                                     {activeRegion.sessions}
                                 </p>
@@ -692,7 +692,7 @@ export function EdgeNetworkMap({ tunnelDomain = 'telpora.dev' }: { tunnelDomain?
                         </div>
                     </div>
 
-                    <p className="mt-4 border-t border-white/8 pt-3.5 font-mono text-[10px] leading-relaxed text-white/45">
+                    <p className="mt-4 border-t border-white/8 pt-3.5 font-mono text-[11px] leading-relaxed text-white/60">
                         {topology === 'cloud'
                             ? 'Clients auto-probe lowest RTT across healthy regions and keep tunnels alive for 45s during hand-off.'
                             : 'Run standalone telpora-edge binaries in any region to operate your own private global mesh.'}

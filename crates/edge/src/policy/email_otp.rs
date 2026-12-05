@@ -4,7 +4,7 @@ use axum::http::{HeaderMap, HeaderValue, Response, StatusCode};
 use axum::response::IntoResponse;
 
 use crate::http_util::{escape_html, now_unix_secs, percent_decode, sign_expiring_cookie, verify_expiring_cookie};
-use crate::interstitial::sanitize_relative_redirect;
+use crate::interstitial::{BRAND_FAVICON_LINK, BRAND_MARK_SVG, sanitize_relative_redirect};
 
 pub const EDGE_AUTH_COOKIE_NAME: &str = "__telpora_edge_auth";
 pub const EDGE_AUTH_PREFIX: &str = "/__telpora_auth";
@@ -105,11 +105,13 @@ pub fn render_email_login_page(
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  {BRAND_FAVICON_LINK}
   <title>Email Verification — {escaped_host}</title>
   <style>
     * {{ box-sizing: border-box; }}
     body {{ margin:0; min-height:100vh; display:grid; place-items:center; padding:24px; background:#fafafa; color:#09090b; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; }}
     .card {{ width:100%; max-width:440px; background:#fff; border:1px solid #e4e4e7; border-radius:14px; padding:28px; }}
+    .brand {{ display:inline-flex; align-items:center; gap:8px; font-weight:600; font-size:15px; letter-spacing:-0.02em; color:#18181b; margin-bottom:16px; }}
     h1 {{ margin:0 0 8px; font-size:20px; }}
     p {{ margin:0 0 16px; color:#52525b; font-size:14px; line-height:1.5; }}
     input {{ width:100%; padding:10px 12px; border:1px solid #d4d4d8; border-radius:8px; font-size:14px; margin-bottom:12px; }}
@@ -122,6 +124,7 @@ pub fn render_email_login_page(
 </head>
 <body>
   <main class="card">
+    <div class="brand">{BRAND_MARK_SVG}<span>telpora</span></div>
     <h1>Verify your email</h1>
     <p>Access to <code>{escaped_host}</code> is protected by Telpora Email OTP.</p>
     {notice_html}

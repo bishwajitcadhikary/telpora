@@ -97,7 +97,7 @@ export function DocsRenderer({ blocks }: { blocks: DocBlock[] }) {
                             className={`rounded-2xl border border-l-[3px] px-5 py-4 text-[14.5px] leading-[1.75] ${
                                 isWarning
                                     ? 'border-warning/30 border-l-warning bg-warning/[0.07] text-foreground/90'
-                                    : 'border-border border-l-brand-accent bg-card text-foreground/85'
+                                    : 'border-border border-l-brand-lime bg-card text-foreground/85'
                             }`}
                         >
                             <p className="mb-1.5 inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-foreground">
