@@ -593,3 +593,8 @@ pub async fn robots_txt(telpora: Section<Telpora>) -> Response {
 
     (StatusCode::OK, [(CONTENT_TYPE, "text/plain; charset=utf-8")], body).into_response()
 }
+
+pub async fn install_sh() -> Response {
+    Redirect::to("https://raw.githubusercontent.com/telpora/telpora/main/infra/distribution/install.sh")
+        .into_response()
+}

@@ -7,7 +7,7 @@ const SNIPPETS: Record<InstallTab, { label: string; cmd: string }> = {
     brew: { label: 'Homebrew', cmd: 'brew install telpora/telpora/telpora' },
     curl: {
         label: 'Shell',
-        cmd: 'curl -fsSL https://raw.githubusercontent.com/telpora/telpora/main/infra/distribution/install.sh | sh',
+        cmd: 'curl -fsSL https://get.telpora.com/install.sh | sh',
     },
     run: { label: 'Run', cmd: 'telpora share 3000 --subdomain my-app' },
 };

@@ -45,7 +45,7 @@ brew install --cask telpora/telpora/telpora-desktop`,
                     {
                         label: 'Shell Installer',
                         language: 'bash',
-                        code: `curl -fsSL https://raw.githubusercontent.com/telpora/telpora/main/infra/distribution/install.sh | sh`,
+                        code: `curl -fsSL https://get.telpora.com/install.sh | sh`,
                     },
                 ],
             },

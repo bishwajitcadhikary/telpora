@@ -37,7 +37,7 @@ const DEFAULT_VERSION = '0.1.0-alpha.3';
 const HOMEBREW_TAP = 'telpora/telpora';
 const BREW_CLI_CMD = `brew install ${HOMEBREW_TAP}/telpora`;
 const BREW_CASK_CMD = `brew install --cask ${HOMEBREW_TAP}/telpora-desktop`;
-const CURL_INSTALL_CMD = `curl -fsSL https://raw.githubusercontent.com/${HOMEBREW_TAP}/main/infra/distribution/install.sh | sh`;
+const CURL_INSTALL_CMD = 'curl -fsSL https://get.telpora.com/install.sh | sh';
 const XATTR_FIX_CMD = 'xattr -cr /Applications/Telpora.app';
 
 function normalizeVersion(raw?: string): string {

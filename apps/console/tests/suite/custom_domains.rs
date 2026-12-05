@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::net::IpAddr;
 
 use app::actions::domains::{DnsLookup, verify_domain_with_resolver};
 use app::actions::{tokens, workspaces};
@@ -9,9 +10,11 @@ use async_trait::async_trait;
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 
+#[derive(Default)]
 struct MockDnsLookup {
     txt: HashMap<String, Vec<String>>,
     cname: HashMap<String, Vec<String>>,
+    ips: HashMap<String, Vec<IpAddr>>,
 }
 
 #[async_trait]
@@ -22,6 +25,10 @@ impl DnsLookup for MockDnsLookup {
 
     async fn lookup_cname(&self, host: &str) -> Result<Vec<String>, String> {
         Ok(self.cname.get(host).cloned().unwrap_or_default())
+    }
+
+    async fn lookup_ips(&self, host: &str) -> Result<Vec<IpAddr>, String> {
+        Ok(self.ips.get(host).cloned().unwrap_or_default())
     }
 }
 
@@ -207,6 +214,7 @@ async fn dns_verification_caddy_ask_and_custom_domain_handshake_work_end_to_end(
             vec!["wrong-token".to_owned()],
         )]),
         cname: HashMap::from([("mybrand.example.com".to_owned(), vec!["telpora.localhost".to_owned()])]),
+        ..Default::default()
     };
     let failed = verify_domain_with_resolver(domain, &bad_dns).await?;
     assert_eq!(failed.dns_status, "failed");
@@ -219,6 +227,7 @@ async fn dns_verification_caddy_ask_and_custom_domain_handshake_work_end_to_end(
             vec!["tlp-verify-abc123".to_owned()],
         )]),
         cname: HashMap::from([("mybrand.example.com".to_owned(), vec!["telpora.localhost".to_owned()])]),
+        ..Default::default()
     };
     let verified = verify_domain_with_resolver(failed, &good_dns).await?;
     assert_eq!(verified.dns_status, "verified");
@@ -275,13 +284,41 @@ async fn dns_verification_caddy_ask_and_custom_domain_handshake_work_end_to_end(
         .assert_ok();
 
     // 4. Breaking DNS on a previously verified domain dispatches DomainDnsFailed.
-    let broken_dns = MockDnsLookup {
-        txt: HashMap::new(),
-        cname: HashMap::new(),
-    };
+    let broken_dns = MockDnsLookup::default();
     let degraded = verify_domain_with_resolver(verified, &broken_dns).await?;
     assert_eq!(degraded.dns_status, "failed");
     events.assert_dispatched::<DomainDnsFailed>();
+
+    // 5. Explicit wrong CNAME still fails even if resolved IPs happen to match.
+    let shared_ip: IpAddr = "104.21.47.184".parse().unwrap();
+    let wrong_cname_dns = MockDnsLookup {
+        txt: HashMap::from([(
+            "_telpora-verify.mybrand.example.com".to_owned(),
+            vec!["tlp-verify-abc123".to_owned()],
+        )]),
+        cname: HashMap::from([("mybrand.example.com".to_owned(), vec!["other.example.com".to_owned()])]),
+        ips: HashMap::from([
+            ("mybrand.example.com".to_owned(), vec![shared_ip]),
+            ("telpora.localhost".to_owned(), vec![shared_ip]),
+        ]),
+    };
+    let wrong_cname = verify_domain_with_resolver(degraded, &wrong_cname_dns).await?;
+    assert_eq!(wrong_cname.dns_status, "failed");
+
+    // 6. Flattened CNAME (empty CNAME + matching A/AAAA IPs + valid TXT) verifies.
+    let flattened_dns = MockDnsLookup {
+        txt: HashMap::from([(
+            "_telpora-verify.mybrand.example.com".to_owned(),
+            vec!["tlp-verify-abc123".to_owned()],
+        )]),
+        cname: HashMap::new(),
+        ips: HashMap::from([
+            ("mybrand.example.com".to_owned(), vec![shared_ip]),
+            ("telpora.localhost".to_owned(), vec![shared_ip]),
+        ]),
+    };
+    let flattened_verified = verify_domain_with_resolver(wrong_cname, &flattened_dns).await?;
+    assert_eq!(flattened_verified.dns_status, "verified");
 
     Ok(())
 }

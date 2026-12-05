@@ -35,6 +35,7 @@ pub fn routes(route: &mut Router) {
     route.get("/license", marketing::license);
     route.get("/sitemap.xml", marketing::sitemap_xml);
     route.get("/robots.txt", marketing::robots_txt);
+    route.get("/install.sh", marketing::install_sh);
 
     route.get("/readyz", health::readyz);
     route.get("/metrics", health::metrics);

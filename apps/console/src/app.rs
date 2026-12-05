@@ -53,6 +53,8 @@ fn configured_trusted_hosts() -> Vec<String> {
     hosts
 }
 
+laravel::db::migrations!(fn migrations = "database/migrations");
+
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
         .with_config(|config, env| {
@@ -63,7 +65,7 @@ pub fn configure() -> ApplicationBuilder {
         .with_services(|app| {
             app.mail().extend("smtp", crate::mail::smtp_transport::factory);
         })
-        .with_migrations(laravel::db::migrations!("database/migrations"))
+        .with_migrations(migrations())
         .with_schema(laravel::db::schema!("database/schema"))
         .with_auth(|auth, _| {
             auth.session::<model::Users<User>>();

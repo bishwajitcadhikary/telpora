@@ -74,6 +74,9 @@ pub fn sanitize_error_page_html(raw: &str) -> String {
 pub trait DnsLookup: Send + Sync {
     async fn lookup_txt(&self, host: &str) -> Result<Vec<String>, String>;
     async fn lookup_cname(&self, host: &str) -> Result<Vec<String>, String>;
+    async fn lookup_ips(&self, _host: &str) -> Result<Vec<std::net::IpAddr>, String> {
+        Ok(Vec::new())
+    }
 }
 
 pub struct HickoryDnsLookup {
@@ -119,6 +122,11 @@ impl DnsLookup for HickoryDnsLookup {
             })
             .collect())
     }
+
+    async fn lookup_ips(&self, host: &str) -> Result<Vec<std::net::IpAddr>, String> {
+        let lookup = self.resolver.lookup_ip(host).await.map_err(|err| err.to_string())?;
+        Ok(lookup.iter().collect())
+    }
 }
 
 pub async fn verify_domain_with_resolver(
@@ -139,7 +147,21 @@ pub async fn verify_domain_with_resolver(
         .iter()
         .any(|target| target.trim_end_matches('.').eq_ignore_ascii_case(&expected_cname));
 
-    if txt_ok && cname_ok {
+    // Apex domains and Cloudflare-proxied CNAMEs flatten the CNAME into A/AAAA records.
+    // Only fall back to IP matching when no explicit non-matching CNAME exists.
+    let flattened_ok = if !cname_ok && cname_records.is_empty() {
+        let domain_ips = resolver.lookup_ips(&domain.domain).await.unwrap_or_default();
+        let target_ips = resolver.lookup_ips(&expected_cname).await.unwrap_or_default();
+        !domain_ips.is_empty()
+            && !target_ips.is_empty()
+            && domain_ips.iter().any(|ip| target_ips.contains(ip))
+    } else {
+        false
+    };
+
+    let routing_ok = cname_ok || flattened_ok;
+
+    if txt_ok && routing_ok {
         update!(domain {
             dns_status: "verified",
             dns_failure_reason: None,
@@ -148,14 +170,14 @@ pub async fn verify_domain_with_resolver(
         })
         .await?;
     } else {
-        let reason = match (txt_ok, cname_ok) {
+        let reason = match (txt_ok, routing_ok) {
             (false, false) => format!(
                 "Missing TXT record at `{txt_host}` and CNAME record pointing `{}` to `{expected_cname}`.",
                 domain.domain
             ),
             (false, true) => format!("TXT record at `{txt_host}` did not match expected verification token."),
             (true, false) => format!(
-                "CNAME record for `{}` does not point to `{expected_cname}`.",
+                "CNAME record for `{}` does not point to `{expected_cname}` (nor do resolved A/AAAA records match `{expected_cname}`).",
                 domain.domain
             ),
             (true, true) => unreachable!(),
