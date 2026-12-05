@@ -47,7 +47,7 @@ const EXPORTS: Record<ExportFmt, { label: string; code: string }> = {
         code: `{
   "log": {
     "version": "1.2",
-    "creator": { "name": "telpora", "version": "0.1.0-alpha.2" },
+    "creator": { "name": "telpora", "version": "0.1.0-alpha.3" },
     "entries": [{ "request": { "method": "POST", "url": "http://127.0.0.1:3000/webhooks/stripe" } }]
   }
 }`,

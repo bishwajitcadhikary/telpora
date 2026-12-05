@@ -1,7 +1,7 @@
 cask "telpora-desktop" do
   arch arm: "aarch64", intel: "x64"
 
-  version "0.1.0-alpha.2"
+  version "0.1.0-alpha.3"
   sha256 arm:   "REPLACE_WITH_ARM64_DMG_SHA256",
          intel: "REPLACE_WITH_X64_DMG_SHA256"
 

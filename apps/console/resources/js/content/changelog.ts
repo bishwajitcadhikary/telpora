@@ -11,6 +11,28 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
     {
+        version: 'v0.1.0-alpha.3',
+        date: '2026-12-05',
+        title: 'Official telpora.com & tlpr.cc Domains, Unified Brand Assets & Tray Auth Gate',
+        summary:
+            'Migrated primary Control Plane and tunnel domains to telpora.com and *.tlpr.cc under the telpora/telpora GitHub organization, unified official Telpora logos and favicons across every surface, and enforced sign-in gating in the Desktop Menu Bar Tray.',
+        tagUrl: 'https://github.com/telpora/telpora/releases/tag/v0.1.0-alpha.3',
+        added: [
+            'Official brand favicons (`favicon.ico`, `favicon.svg`, `apple-touch-icon.png`) across Console, Local Web Inspector, Desktop HTML, and Edge HTML responses.',
+            'Auth-gated Desktop Menu Bar Tray with live Workbench ↔ Tray session sync and disabled unauthenticated tunnel/service actions.',
+            'Branded Telpora headers across Console HTML emails (`AlertNotificationEmail`, `EdgeOtpCodeEmail`, `SupportInquiryEmail`, `WorkspaceInvitationEmail`) and Edge interstitial / 404 / Email OTP pages.',
+        ],
+        improved: [
+            'Switched default Control Plane to `https://telpora.com`, tunnel root domain to `tlpr.cc`, and GitHub repository/Homebrew tap to `telpora/telpora`.',
+            'Replaced placeholder `T` badges in Console `AuthLayout`, `ErrorPage`, `AdminLayout`, and Local Inspector header with the official `TelporaMark` vector mark.',
+            'Updated interactive marketing pages, `og-image.png`, and documentation portal examples for `telpora.com` and `tlpr.cc`.',
+        ],
+        fixed: [
+            'Cleared macOS quarantine automatically via `postflight_steps` in the `telpora-desktop` Homebrew Cask.',
+            'Synchronized native tray menu tunnel count and `Stop All Tunnels` state with current authentication state.',
+        ],
+    },
+    {
         version: 'v0.1.0-alpha.2',
         date: '2026-12-04',
         title: 'Homebrew Tap, Prebuilt Docker Releases & Full Documentation Portal',

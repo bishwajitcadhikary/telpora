@@ -33,7 +33,7 @@ interface DownloadSectionProps {
     compactHeader?: boolean;
 }
 
-const DEFAULT_VERSION = '0.1.0-alpha.2';
+const DEFAULT_VERSION = '0.1.0-alpha.3';
 const HOMEBREW_TAP = 'telpora/telpora';
 const BREW_CLI_CMD = `brew install ${HOMEBREW_TAP}/telpora`;
 const BREW_CASK_CMD = `brew install --cask ${HOMEBREW_TAP}/telpora-desktop`;

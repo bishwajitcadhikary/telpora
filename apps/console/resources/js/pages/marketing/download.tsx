@@ -18,7 +18,7 @@ interface DownloadPageProps {
 }
 
 export default function DownloadPage({ appHost, tunnelDomain, appVersion }: DownloadPageProps) {
-    const version = appVersion || '0.1.0-alpha.2';
+    const version = appVersion || '0.1.0-alpha.3';
 
     return (
         <MarketingLayout appVersion={version}>

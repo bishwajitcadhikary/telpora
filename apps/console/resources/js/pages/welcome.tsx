@@ -151,7 +151,7 @@ export default function Welcome({
     appHost,
     tunnelDomain,
     protocolVersion,
-    appVersion = '0.1.0-alpha.2',
+    appVersion = '0.1.0-alpha.3',
 }: WelcomeProps) {
     const [catalogFilter, setCatalogFilter] = useState<CatalogCategory>('all');
 
