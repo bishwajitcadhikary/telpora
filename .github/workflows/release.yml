@@ -4,6 +4,16 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      docker_only:
+        description: "Run only server binaries, console assets, and Docker image publish"
+        type: boolean
+        default: false
+      docker_tag:
+        description: "Release tag to tag Docker images with (e.g. v0.1.0-alpha.3)"
+        type: string
+        default: ""
 
 permissions:
   contents: write
@@ -18,6 +28,7 @@ jobs:
   # Build the embedded Preact Local Inspector ONCE on cheap ubuntu-latest
   # instead of installing Node & rebuilding it 9 times across macOS/Windows/Linux.
   build-inspector:
+    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.docker_only }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -450,6 +461,18 @@ jobs:
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
 
+      - name: Resolve Docker image tags
+        id: meta
+        run: |
+          IMAGE_TAG="${{ inputs.docker_tag != '' && inputs.docker_tag || github.ref_name }}"
+          if [[ "$IMAGE_TAG" == *-* ]]; then
+            CHANNEL_TAG="alpha"
+          else
+            CHANNEL_TAG="latest"
+          fi
+          echo "image_tag=${IMAGE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "channel_tag=${CHANNEL_TAG}" >> "$GITHUB_OUTPUT"
+
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -464,8 +487,8 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: |
-            ghcr.io/${{ github.repository_owner }}/telpora-console:${{ github.ref_name }}
-            ${{ contains(github.ref_name, '-') && format('ghcr.io/{0}/telpora-console:alpha', github.repository_owner) || format('ghcr.io/{0}/telpora-console:latest', github.repository_owner) }}
+            ghcr.io/${{ github.repository_owner }}/telpora-console:${{ steps.meta.outputs.image_tag }}
+            ghcr.io/${{ github.repository_owner }}/telpora-console:${{ steps.meta.outputs.channel_tag }}
           cache-from: type=gha,scope=console-runtime
           cache-to: type=gha,scope=console-runtime,mode=max
 
@@ -477,8 +500,8 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: |
-            ghcr.io/${{ github.repository_owner }}/telpora-edge:${{ github.ref_name }}
-            ${{ contains(github.ref_name, '-') && format('ghcr.io/{0}/telpora-edge:alpha', github.repository_owner) || format('ghcr.io/{0}/telpora-edge:latest', github.repository_owner) }}
+            ghcr.io/${{ github.repository_owner }}/telpora-edge:${{ steps.meta.outputs.image_tag }}
+            ghcr.io/${{ github.repository_owner }}/telpora-edge:${{ steps.meta.outputs.channel_tag }}
           cache-from: type=gha,scope=edge-runtime
           cache-to: type=gha,scope=edge-runtime,mode=max
 
